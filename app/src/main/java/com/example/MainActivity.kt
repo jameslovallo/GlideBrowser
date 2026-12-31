@@ -45,6 +45,7 @@ class MainActivity : ComponentActivity() {
             openTabsRepository = OpenTabsRepository(db.openTabDao()),
             siteSettingsStore = SiteSettingsStore(applicationContext),
             adBlocker = AdBlocker.getInstance(applicationContext),
+            appContext = applicationContext,
         )
     }
 

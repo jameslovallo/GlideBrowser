@@ -745,6 +745,13 @@ fun GlideWebViewPager(
                 clearSiteDataForOrigin(webViewPool[next.tabId], next.origin)
                 onConsumeCommand(next)
             }
+
+            is WebCommand.ClearAppCache -> {
+                webViewPool.values.forEach { wv ->
+                    runCatching { wv.clearCache(true) }
+                }
+                onConsumeCommand(next)
+            }
         }
     }
 

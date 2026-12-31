@@ -84,6 +84,11 @@
     <string name="settings_interval_12h">Every 12 hours</string>
     <string name="settings_interval_24h">Every day</string>
     <string name="settings_interval_168h">Every week</string>
+    <string name="settings_section_storage">Storage</string>
+    <string name="settings_cache_size">Cached files</string>
+    <string name="settings_clear_cache">Clear cache</string>
+    <string name="settings_clear_cache_desc">Removes cached site icons and browsing files. You stay signed in.</string>
+    <string name="settings_clear_cache_action">Clear</string>
     <string name="settings_sources_note">Filter lists come from the official uBlock Origin filter repository and the lists uBlock Origin uses by default: EasyList, EasyPrivacy, and Peter Lowe\'s list.</string>
     <string name="settings_webview_note">Android WebView cannot load browser extensions, so Glide applies these filter lists inside the browser.</string>
 </resources>

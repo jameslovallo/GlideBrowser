@@ -1,10 +1,13 @@
 package com.example.ui.browser
 
+import android.content.Context
 import android.graphics.Bitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.adblock.AdBlocker
+import com.example.data.AppCacheManager
+import com.example.data.FavoriteEntity
 import com.example.data.FavoritesRepository
 import com.example.data.OpenTabEntity
 import com.example.data.OpenTabsRepository
@@ -13,6 +16,7 @@ import com.example.data.SitePermissions
 import com.example.data.SiteSettingsStore
 import com.example.web.SiteIconResolver
 import com.example.web.UrlUtils
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,7 +24,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.File
 import java.util.UUID
 
 sealed interface WebCommand {
@@ -31,6 +37,7 @@ sealed interface WebCommand {
     data class ExtractArticle(val tabId: String) : WebCommand
     data class DestroyTab(val tabId: String) : WebCommand
     data class ClearSiteData(val tabId: String, val origin: String) : WebCommand
+    data object ClearAppCache : WebCommand
 }
 
 class BrowserViewModel(
@@ -38,7 +45,8 @@ class BrowserViewModel(
     private val openTabsRepository: OpenTabsRepository,
     private val siteSettingsStore: SiteSettingsStore,
     private val adBlocker: AdBlocker,
-    private val iconResolver: SiteIconResolver = SiteIconResolver(),
+    private val iconResolver: SiteIconResolver,
+    private val cacheManager: AppCacheManager,
 ) : ViewModel() {
 
     private val _uiState =
@@ -53,6 +61,7 @@ class BrowserViewModel(
     private val showThresholdPx = -32
     private var persistJob: Job? = null
     private var pendingIncomingUrl: String? = null
+    private val favoriteIconRequests = mutableSetOf<String>()
 
     init {
         viewModelScope.launch {
@@ -123,28 +132,77 @@ class BrowserViewModel(
 
         viewModelScope.launch {
             favoritesRepository.favorites.collect { list ->
-                _uiState.update { it.copy(favorites = list) }
+                val favoriteUrls = list.mapTo(hashSetOf()) { it.url }
+                _uiState.update { state ->
+                    state.copy(
+                        favorites = list,
+                        favoriteIcons = state.favoriteIcons.filterKeys { it in favoriteUrls },
+                    )
+                }
                 list.forEach { fav ->
-                    val iconUrl = fav.iconUrl
-                    if (iconUrl != null && !_uiState.value.favoriteIcons.containsKey(fav.url)) {
-                        val cached = iconResolver.getCachedBitmap(iconUrl)
-                        if (cached != null) {
-                            _uiState.update { state ->
-                                state.copy(favoriteIcons = state.favoriteIcons + (fav.url to cached))
-                            }
-                        } else {
-                            viewModelScope.launch {
-                                val bmp = iconResolver.loadBitmapFromUrl(iconUrl)
-                                if (bmp != null) {
-                                    _uiState.update { state ->
-                                        state.copy(favoriteIcons = state.favoriteIcons + (fav.url to bmp))
-                                    }
-                                }
-                            }
-                        }
+                    if (!_uiState.value.favoriteIcons.containsKey(fav.url)) {
+                        requestFavoriteIcon(fav)
                     }
                 }
             }
+        }
+
+        refreshCacheSize()
+    }
+
+    private fun requestFavoriteIcon(fav: FavoriteEntity) {
+        val iconUrl = fav.iconUrl
+        val cached = iconResolver.getCachedBitmap(iconUrl)
+        if (cached != null) {
+            _uiState.update { state ->
+                state.copy(favoriteIcons = state.favoriteIcons + (fav.url to cached))
+            }
+            return
+        }
+        if (!favoriteIconRequests.add(fav.url)) return
+        viewModelScope.launch {
+            try {
+                var bitmap = iconUrl?.let { iconResolver.loadBitmapFromUrl(it) }
+                var resolvedUrl: String? = null
+                if (bitmap == null) {
+                    val resolved = iconResolver.resolveIcon(fav.url, null, emptyList())
+                    bitmap = resolved.bitmap
+                    resolvedUrl = resolved.sourceUrl
+                }
+                if (bitmap != null) {
+                    _uiState.update { state ->
+                        state.copy(favoriteIcons = state.favoriteIcons + (fav.url to bitmap))
+                    }
+                    val newIconUrl = resolvedUrl
+                    if (
+                        newIconUrl != null &&
+                            newIconUrl != iconUrl &&
+                            UrlUtils.isSafeHttpUrl(newIconUrl)
+                    ) {
+                        favoritesRepository.updateFavoriteIconUrl(fav.url, newIconUrl)
+                    }
+                }
+            } finally {
+                favoriteIconRequests.remove(fav.url)
+            }
+        }
+    }
+
+    private fun refreshCacheSize() {
+        viewModelScope.launch {
+            val sizeBytes = withContext(Dispatchers.IO) { cacheManager.cacheSizeBytes() }
+            _uiState.update { it.copy(cacheSizeBytes = sizeBytes) }
+        }
+    }
+
+    fun clearAppCache() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                cacheManager.clearCache()
+                iconResolver.clearMemoryCache()
+            }
+            enqueueCommand(WebCommand.ClearAppCache)
+            refreshCacheSize()
         }
     }
 
@@ -319,6 +377,7 @@ class BrowserViewModel(
         _uiState.update {
             it.copy(activeSheet = ActiveSheet.Settings, isBottomChromeVisible = true)
         }
+        refreshCacheSize()
     }
 
     fun setAdBlockEnabled(enabled: Boolean) {
@@ -922,14 +981,18 @@ class BrowserViewModel(
         private val openTabsRepository: OpenTabsRepository,
         private val siteSettingsStore: SiteSettingsStore,
         private val adBlocker: AdBlocker,
+        private val appContext: Context,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            val iconCacheDir = File(appContext.cacheDir, SiteIconResolver.CACHE_DIR_NAME)
             return BrowserViewModel(
                 favoritesRepository,
                 openTabsRepository,
                 siteSettingsStore,
                 adBlocker,
+                SiteIconResolver(cacheDir = iconCacheDir),
+                AppCacheManager(appContext),
             ) as T
         }
     }

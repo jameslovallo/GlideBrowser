@@ -96,6 +96,7 @@ data class BrowserUiState(
     val dockedVideo: DockedVideo? = null,
     val sitePermissions: Map<String, SitePermissions> = emptyMap(),
     val adBlock: AdBlockUiState = AdBlockUiState(),
+    val cacheSizeBytes: Long = 0L,
 ) {
     fun permissionsForOrigin(origin: String?): SitePermissions {
         val normalized = UrlUtils.extractOrigin(origin) ?: return SitePermissions()

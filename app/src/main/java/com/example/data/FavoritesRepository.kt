@@ -33,6 +33,13 @@ class FavoritesRepository(private val favoriteDao: FavoriteDao) {
         favoriteDao.updateTitleByUrl(cleanUrl, cleanTitle)
     }
 
+    suspend fun updateFavoriteIconUrl(url: String, iconUrl: String) {
+        val cleanUrl = url.trim()
+        val cleanIconUrl = iconUrl.trim()
+        if (cleanUrl.isEmpty() || !UrlUtils.isSafeHttpUrl(cleanIconUrl)) return
+        favoriteDao.updateIconUrlByUrl(cleanUrl, cleanIconUrl)
+    }
+
     suspend fun removeFavorite(url: String) {
         favoriteDao.deleteByUrl(url)
     }

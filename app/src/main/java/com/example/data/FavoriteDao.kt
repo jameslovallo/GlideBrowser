@@ -23,6 +23,9 @@ interface FavoriteDao {
     @Query("UPDATE favorites SET title = :title WHERE url = :url")
     suspend fun updateTitleByUrl(url: String, title: String)
 
+    @Query("UPDATE favorites SET iconUrl = :iconUrl WHERE url = :url")
+    suspend fun updateIconUrlByUrl(url: String, iconUrl: String)
+
     @Query("DELETE FROM favorites WHERE url = :url")
     suspend fun deleteByUrl(url: String)
 }

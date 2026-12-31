@@ -1,5 +1,6 @@
 package com.example.ui.browser.components
 
+import android.text.format.Formatter
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Cookie
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.CircularProgressIndicator
@@ -41,6 +43,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -72,6 +76,8 @@ internal fun SettingsPage(
     onUpdateIntervalChange: (Int) -> Unit,
     onUpdateNow: () -> Unit,
     onFilterListEnabledChange: (String, Boolean) -> Unit,
+    cacheSizeBytes: Long,
+    onClearCache: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -144,6 +150,12 @@ internal fun SettingsPage(
                     onUpdateIntervalChange = onUpdateIntervalChange,
                     onUpdateNow = onUpdateNow,
                     onFilterListEnabledChange = onFilterListEnabledChange,
+                )
+
+                SettingsSectionTitle(stringResource(R.string.settings_section_storage))
+                StorageSettingsCard(
+                    cacheSizeBytes = cacheSizeBytes,
+                    onClearCache = onClearCache,
                 )
 
                 Text(
@@ -258,6 +270,63 @@ private fun FilterListsCard(
                 onCheckedChange = { enabled -> onFilterListEnabledChange(source.id, enabled) },
                 testTag = "settings_filter_list_${source.id}",
             )
+        }
+    }
+}
+
+@Composable
+private fun StorageSettingsCard(
+    cacheSizeBytes: Long,
+    onClearCache: () -> Unit,
+) {
+    val context = LocalContext.current
+    val cacheSizeText =
+        remember(cacheSizeBytes, context) {
+            Formatter.formatShortFileSize(context, cacheSizeBytes.coerceAtLeast(0L))
+        }
+    SettingsCard {
+        InfoRow(
+            label = stringResource(R.string.settings_cache_size),
+            value = cacheSizeText,
+        )
+        SettingsDivider()
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(modifier = Modifier.size(32.dp), contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Rounded.DeleteOutline,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.settings_clear_cache),
+                    style =
+                        MaterialTheme.typography.bodyLarge.copy(
+                            fontWeight = FontWeight.Medium
+                        ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = stringResource(R.string.settings_clear_cache_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            TextButton(
+                onClick = onClearCache,
+                modifier = Modifier.testTag("settings_clear_cache_button"),
+            ) {
+                Text(text = stringResource(R.string.settings_clear_cache_action))
+            }
         }
     }
 }

@@ -432,6 +432,8 @@ fun BrowserScreen(
                         onUpdateIntervalChange = viewModel::setAdUpdateIntervalHours,
                         onUpdateNow = viewModel::updateAdFiltersNow,
                         onFilterListEnabledChange = viewModel::setFilterListEnabled,
+                        cacheSizeBytes = uiState.cacheSizeBytes,
+                        onClearCache = viewModel::clearAppCache,
                     )
                 }
 

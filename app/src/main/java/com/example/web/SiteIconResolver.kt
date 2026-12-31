@@ -9,6 +9,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 data class ResolvedSiteIcon(
@@ -20,8 +22,11 @@ data class ResolvedSiteIcon(
 /**
  * Fetches and caches website icons preferring Web App Manifest icons first,
  * then page favicons (<link rel="icon">, apple-touch-icon, /favicon.ico).
+ * Downloaded icons are kept in memory and on disk so restarts and favorites
+ * reuse them without a network request.
  */
 class SiteIconResolver(
+    private val cacheDir: File? = null,
     private val httpClient: OkHttpClient =
         OkHttpClient.Builder()
             .connectTimeout(5, TimeUnit.SECONDS)
@@ -40,7 +45,13 @@ class SiteIconResolver(
 
     fun getCachedBitmap(url: String?): Bitmap? {
         if (url.isNullOrBlank()) return null
-        return bitmapCache.get(url)
+        bitmapCache.get(url)?.let { return it }
+        return readBitmapFromDisk(url)?.also { bitmapCache.put(url, it) }
+    }
+
+    fun clearMemoryCache() {
+        bitmapCache.evictAll()
+        manifestUrlCache.evictAll()
     }
 
     suspend fun resolveIcon(
@@ -161,8 +172,19 @@ class SiteIconResolver(
 
     private fun downloadBitmap(url: String): Bitmap? {
         bitmapCache.get(url)?.let { return it }
+        readBitmapFromDisk(url)?.let { cached ->
+            bitmapCache.put(url, cached)
+            return cached
+        }
         val bytes = downloadBytes(url, maxResponseBytes) ?: return null
-        return try {
+        val bitmap = decodeBitmap(bytes) ?: return null
+        writeBytesToDisk(url, bytes)
+        bitmapCache.put(url, bitmap)
+        return bitmap
+    }
+
+    private fun decodeBitmap(bytes: ByteArray): Bitmap? =
+        try {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
             val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
@@ -172,11 +194,51 @@ class SiteIconResolver(
                 sampleSize *= 2
             }
             val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)?.also { bmp ->
-                bitmapCache.put(url, bmp)
-            }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
         } catch (_: Exception) {
             null
+        }
+
+    private fun cacheFile(url: String): File? {
+        val dir = cacheDir ?: return null
+        return File(dir, "${cacheKey(url)}.img")
+    }
+
+    private fun cacheKey(url: String): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest(url.toByteArray(Charsets.UTF_8))
+            .joinToString("") { byte -> "%02x".format(byte) }
+
+    private fun readBitmapFromDisk(url: String): Bitmap? {
+        val file = cacheFile(url) ?: return null
+        if (!file.isFile) return null
+        return try {
+            val bytes = file.readBytes()
+            if (bytes.isEmpty() || bytes.size > maxResponseBytes) null else decodeBitmap(bytes)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun writeBytesToDisk(url: String, bytes: ByteArray) {
+        val file = cacheFile(url) ?: return
+        try {
+            val dir = file.parentFile ?: return
+            if (!dir.exists() && !dir.mkdirs()) return
+            val temp = File.createTempFile(file.name, ".tmp", dir)
+            try {
+                temp.writeBytes(bytes)
+                if (!temp.renameTo(file)) {
+                    file.delete()
+                    if (!temp.renameTo(file)) {
+                        temp.delete()
+                    }
+                }
+            } catch (_: Exception) {
+                temp.delete()
+            }
+        } catch (_: Exception) {
+            // Disk cache is best-effort; icons still load from the network.
         }
     }
 
@@ -211,5 +273,9 @@ class SiteIconResolver(
         } catch (_: Exception) {
             null
         }
+    }
+
+    companion object {
+        const val CACHE_DIR_NAME = "site_icons"
     }
 }
