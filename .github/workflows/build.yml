@@ -14,6 +14,11 @@ jobs:
   build:
     name: Build & Sign Release
     runs-on: ubuntu-latest
+    env:
+      # The workflow run number increases with every run, so every release gets a higher
+      # versionCode and versionName (matching the release tag v1.0.<run_number>).
+      GLIDE_VERSION_CODE: ${{ github.run_number }}
+      GLIDE_VERSION_NAME: 1.0.${{ github.run_number }}
 
     steps:
       - name: Checkout repository
@@ -62,6 +67,15 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: ./gradlew :app:assembleRelease :app:bundleRelease
 
+      - name: Add version to release APK name
+        if: steps.signing_check.outputs.has_signing == 'true'
+        run: |
+          for apk in app/build/outputs/apk/release/*.apk; do
+            if [ -f "$apk" ]; then
+              mv "$apk" "app/build/outputs/apk/release/Glide-v${GLIDE_VERSION_NAME}.apk"
+            fi
+          done
+
       - name: Upload signed release APK
         if: steps.signing_check.outputs.has_signing == 'true'
         uses: actions/upload-artifact@v4
@@ -82,6 +96,15 @@ jobs:
         if: steps.signing_check.outputs.has_signing != 'true'
         run: ./gradlew :app:assembleDebug
 
+      - name: Add version to debug APK name
+        if: steps.signing_check.outputs.has_signing != 'true'
+        run: |
+          for apk in app/build/outputs/apk/debug/*.apk; do
+            if [ -f "$apk" ]; then
+              mv "$apk" "app/build/outputs/apk/debug/Glide-v${GLIDE_VERSION_NAME}-debug.apk"
+            fi
+          done
+
       - name: Upload debug APK
         if: steps.signing_check.outputs.has_signing != 'true'
         uses: actions/upload-artifact@v4
@@ -94,8 +117,8 @@ jobs:
         if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: Glide v1.0.${{ github.run_number }}
+          tag_name: v${{ env.GLIDE_VERSION_NAME }}
+          name: Glide v${{ env.GLIDE_VERSION_NAME }}
           target_commitish: ${{ github.sha }}
           generate_release_notes: true
           prerelease: ${{ steps.signing_check.outputs.has_signing != 'true' }}

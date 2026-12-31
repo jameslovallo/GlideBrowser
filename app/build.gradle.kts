@@ -8,6 +8,18 @@ plugins {
   alias(libs.plugins.google.services)
 }
 
+// The release workflow sets GLIDE_VERSION_CODE and GLIDE_VERSION_NAME from the workflow run
+// number, so each release gets a higher version. Local builds can override them with
+// -PglideVersionCode=... -PglideVersionName=...
+val glideVersionCode =
+  providers.gradleProperty("glideVersionCode").orNull?.toIntOrNull()
+    ?: System.getenv("GLIDE_VERSION_CODE")?.toIntOrNull()
+    ?: 1
+val glideVersionName =
+  providers.gradleProperty("glideVersionName").orNull
+    ?: System.getenv("GLIDE_VERSION_NAME")
+    ?: "1.0.0"
+
 android {
   namespace = "com.example"
   compileSdk { version = release(37) { minorApiLevel = 0 } }
@@ -16,8 +28,8 @@ android {
     applicationId = "com.aistudio.glidebrowser.kqvtxm"
     minSdk = 24
     targetSdk = 37
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = glideVersionCode
+    versionName = glideVersionName
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
