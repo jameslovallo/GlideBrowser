@@ -1,0 +1,807 @@
+package com.example.ui.browser.components
+
+import android.graphics.Bitmap
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
+import com.example.R
+import com.example.data.FavoriteEntity
+import com.example.ui.browser.BrowserTab
+import com.example.ui.theme.GlideMotion
+import com.example.web.UrlUtils
+import kotlin.math.abs
+
+object GlideChromeMetrics {
+    val CapsuleHeight = 56.dp
+    val CapsuleInnerPadding = 4.dp
+    val BottomMargin = 16.dp
+    val HorizontalMargin = 16.dp
+    val GapBetweenCapsuleAndPlus = 10.dp
+    val SheetClearanceAboveCapsule = 12.dp
+    val MinTabTouchWidth = 48.dp
+    val PreferredInactiveTabWidth = 56.dp
+    val MinActiveTabWidth = 128.dp
+    val BottomAppBarReservedHeight = CapsuleHeight + BottomMargin + SheetClearanceAboveCapsule
+}
+
+/**
+ * Floating bottom dock containing the tab capsule and Plus/Close button.
+ * When the new tab modal opens, the capsule morphs directly into the URL bar
+ * and both the URL bar and Close button ride up together directly over the keyboard.
+ */
+@Composable
+fun FloatingTabCapsuleDock(
+    tabs: List<BrowserTab>,
+    activeTabId: String,
+    pagerProgress: Float,
+    favorites: List<FavoriteEntity>,
+    favoriteIcons: Map<String, Bitmap>,
+    isVisible: Boolean,
+    showCapsule: Boolean,
+    isUrlSheetOpen: Boolean,
+    urlInitialText: String,
+    onTabClick: (String) -> Unit,
+    onTabLongPress: (String) -> Unit,
+    onCapsuleDragDelta: (deltaPx: Float, slotWidthPx: Float) -> Unit,
+    onCapsuleDragStopped: () -> Unit,
+    onPlusButtonClick: () -> Unit,
+    onSubmitAddress: (String) -> Unit,
+    onOpenFavorite: (FavoriteEntity) -> Unit,
+    onRemoveFavorite: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val alpha by animateFloatAsState(
+        targetValue = if (isVisible) 1f else 0f,
+        animationSpec = GlideMotion.effectsSpring(),
+        label = "dockAlpha",
+    )
+    val translationY by animateFloatAsState(
+        targetValue = if (isVisible) 0f else 48f,
+        animationSpec = GlideMotion.spatialFastSpring(),
+        label = "dockTranslationY",
+    )
+
+    val density = LocalDensity.current
+    val imeVisible = WindowInsets.ime.getBottom(density) > 0
+    val bottomPadding by animateDpAsState(
+        targetValue =
+            if (isUrlSheetOpen && imeVisible) 10.dp
+            else GlideChromeMetrics.BottomMargin,
+        animationSpec = GlideMotion.spatialFastSpring(),
+        label = "dockBottomPadding",
+    )
+
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(isUrlSheetOpen) {
+        if (!isUrlSheetOpen) {
+            keyboardController?.hide()
+        }
+    }
+
+    val capsuleColor by animateColorAsState(
+        targetValue =
+            if (isUrlSheetOpen) MaterialTheme.colorScheme.surfaceContainerHighest
+            else MaterialTheme.colorScheme.surfaceContainerHigh,
+        animationSpec = GlideMotion.spatialFastSpring(),
+        label = "capsuleColor",
+    )
+
+    Column(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .widthIn(max = 600.dp)
+                .windowInsetsPadding(
+                    if (isUrlSheetOpen) WindowInsets.ime.union(WindowInsets.navigationBars)
+                    else WindowInsets.navigationBars
+                )
+                .padding(bottom = bottomPadding)
+                .graphicsLayer {
+                    this.alpha = alpha
+                    this.translationY = translationY
+                },
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        // Floating favorites strip transitions in sync with the URL bar and Close button.
+        AnimatedVisibility(
+            visible = isUrlSheetOpen && favorites.isNotEmpty(),
+            enter =
+                fadeIn(GlideMotion.spatialFastSpring()) +
+                    slideInVertically(GlideMotion.spatialFastSpring()) { it / 2 },
+            exit =
+                fadeOut(GlideMotion.spatialFastSpring()) +
+                    slideOutVertically(GlideMotion.spatialFastSpring()) { it / 2 },
+        ) {
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = GlideChromeMetrics.HorizontalMargin),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                favorites.take(12).forEach { fav ->
+                    FavoriteChip(
+                        favorite = fav,
+                        iconBitmap = favoriteIcons[fav.url],
+                        onClick = { onOpenFavorite(fav) },
+                        onRemove = { onRemoveFavorite(fav.url) },
+                    )
+                }
+            }
+        }
+
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = GlideChromeMetrics.HorizontalMargin),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(GlideChromeMetrics.GapBetweenCapsuleAndPlus),
+        ) {
+            // Reserve flexible width so the Plus/Close button stays anchored bottom-right when capsule hides.
+            Box(modifier = Modifier.weight(1f)) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = showCapsule || isUrlSheetOpen,
+                    enter = fadeIn(GlideMotion.spatialFastSpring()),
+                    exit = fadeOut(GlideMotion.spatialFastSpring()),
+                ) {
+                    // Single capsule surface morphing immediately in sync with the Plus/Close button.
+                    Surface(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .height(GlideChromeMetrics.CapsuleHeight)
+                                .testTag(
+                                    if (isUrlSheetOpen) "url_entry_sheet"
+                                    else "tab_capsule_surface"
+                                ),
+                        shape = CircleShape,
+                        color = capsuleColor,
+                        tonalElevation = 3.dp,
+                        shadowElevation = 6.dp,
+                    ) {
+                        AnimatedContent(
+                            targetState = isUrlSheetOpen,
+                            transitionSpec = {
+                                fadeIn(GlideMotion.spatialFastSpring())
+                                    .togetherWith(fadeOut(GlideMotion.spatialFastSpring()))
+                            },
+                            label = "capsuleToUrlBarMorph",
+                        ) { urlMode ->
+                            if (urlMode) {
+                                CapsuleUrlInput(
+                                    initialText = urlInitialText,
+                                    focusRequester = focusRequester,
+                                    onSubmit = onSubmitAddress,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            } else {
+                                TabCapsuleStrip(
+                                    tabs = tabs,
+                                    activeTabId = activeTabId,
+                                    pagerProgress = pagerProgress,
+                                    interactive = isVisible && showCapsule,
+                                    onTabClick = onTabClick,
+                                    onTabLongPress = onTabLongPress,
+                                    onDragDelta = onCapsuleDragDelta,
+                                    onDragStopped = onCapsuleDragStopped,
+                                    modifier =
+                                        Modifier.fillMaxSize()
+                                            .padding(GlideChromeMetrics.CapsuleInnerPadding),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Circular Plus button that morphs into a Close icon and rides up beside the URL bar.
+            PlusOrCloseButton(
+                isCloseMode = isUrlSheetOpen,
+                interactive = isVisible,
+                onClick = onPlusButtonClick,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CapsuleUrlInput(
+    initialText: String,
+    focusRequester: FocusRequester,
+    onSubmit: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var fieldValue by remember(initialText) {
+        mutableStateOf(
+            TextFieldValue(
+                text = initialText,
+                selection = TextRange(0, initialText.length),
+            )
+        )
+    }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val clipboard = LocalClipboardManager.current
+
+    LaunchedEffect(Unit) {
+        focusRequester.requestFocus()
+        keyboardController?.show()
+    }
+
+    Row(
+        modifier = modifier.padding(start = 16.dp, end = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Search,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(22.dp),
+        )
+
+        Box(
+            modifier = Modifier.weight(1f),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            if (fieldValue.text.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.url_bar_placeholder),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            BasicTextField(
+                value = fieldValue,
+                onValueChange = { fieldValue = it },
+                singleLine = true,
+                textStyle =
+                    MaterialTheme.typography.bodyLarge.copy(
+                        color = MaterialTheme.colorScheme.onSurface
+                    ),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                keyboardOptions =
+                    KeyboardOptions(
+                        keyboardType = KeyboardType.Uri,
+                        imeAction = ImeAction.Go,
+                    ),
+                keyboardActions =
+                    KeyboardActions(
+                        onGo = {
+                            if (fieldValue.text.isNotBlank()) onSubmit(fieldValue.text)
+                        }
+                    ),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focusRequester)
+                        .testTag("url_bar_input"),
+            )
+        }
+
+        if (fieldValue.text.isNotEmpty()) {
+            IconButton(
+                onClick = { fieldValue = TextFieldValue("") },
+                modifier = Modifier.testTag("url_bar_clear_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = stringResource(R.string.action_clear_url),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            FilledTonalButton(
+                onClick = { onSubmit(fieldValue.text) },
+                shape = CircleShape,
+                modifier = Modifier.height(48.dp).testTag("url_bar_go_button"),
+            ) {
+                Text(text = stringResource(R.string.action_go))
+            }
+        } else {
+            IconButton(
+                onClick = {
+                    val pasted = clipboard.getText()?.text?.trim().orEmpty()
+                    if (pasted.isNotEmpty()) {
+                        fieldValue =
+                            TextFieldValue(
+                                text = pasted,
+                                selection = TextRange(pasted.length),
+                            )
+                    }
+                },
+                modifier = Modifier.testTag("url_bar_paste_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ContentPaste,
+                    contentDescription = stringResource(R.string.action_paste_and_go),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun FavoriteChip(
+    favorite: FavoriteEntity,
+    iconBitmap: Bitmap?,
+    onClick: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    var showMenu by remember { mutableStateOf(false) }
+
+    Box {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = 2.dp,
+            shadowElevation = 4.dp,
+            modifier =
+                Modifier
+                    .height(48.dp)
+                    .clip(CircleShape)
+                    .combinedClickable(
+                        onClick = onClick,
+                        onLongClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            showMenu = true
+                        },
+                    ),
+        ) {
+            Row(
+                modifier = Modifier.padding(start = 8.dp, end = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    modifier = Modifier.size(32.dp),
+                ) {
+                    SiteIconBadge(
+                        bitmap = iconBitmap,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        size = 32.dp,
+                        fallbackIconSize = 18.dp,
+                    )
+                }
+                Text(
+                    text = favorite.title.ifBlank { UrlUtils.extractDomain(favorite.url) },
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 120.dp),
+                )
+            }
+        }
+
+        DropdownMenu(
+            expanded = showMenu,
+            onDismissRequest = { showMenu = false },
+        ) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.action_remove)) },
+                leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null) },
+                onClick = {
+                    showMenu = false
+                    onRemove()
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun TabCapsuleStrip(
+    tabs: List<BrowserTab>,
+    activeTabId: String,
+    pagerProgress: Float,
+    interactive: Boolean,
+    onTabClick: (String) -> Unit,
+    onTabLongPress: (String) -> Unit,
+    onDragDelta: (deltaPx: Float, slotWidthPx: Float) -> Unit,
+    onDragStopped: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    BoxWithConstraints(modifier = modifier) {
+        val totalWidth = maxWidth
+        val itemSpacing = 4.dp
+        val count = tabs.size.coerceAtLeast(1)
+        val clampedProgress = pagerProgress.coerceIn(0f, (count - 1).coerceAtLeast(0).toFloat())
+        val totalSpacing = itemSpacing * (count - 1).coerceAtLeast(0)
+        val usableWidth = (totalWidth - totalSpacing).coerceAtLeast(0.dp)
+
+        val minActive = GlideChromeMetrics.MinActiveTabWidth
+        val minInactive = GlideChromeMetrics.MinTabTouchWidth
+        val requiresScroll =
+            count > 1 && (minActive + minInactive * (count - 1)) > usableWidth
+
+        val scrollState = rememberScrollState()
+        val density = LocalDensity.current
+
+        val inactiveWidth: Dp =
+            when {
+                count <= 1 -> 0.dp
+                requiresScroll -> minInactive
+                else ->
+                    ((usableWidth - minActive) / (count - 1))
+                        .coerceIn(minInactive, GlideChromeMetrics.PreferredInactiveTabWidth)
+            }
+        val activeWidth: Dp =
+            when {
+                count <= 1 -> totalWidth
+                requiresScroll -> minActive
+                else -> (usableWidth - inactiveWidth * (count - 1)).coerceAtLeast(minActive)
+            }
+
+        // Keep the active tab centered inside the horizontal scroll capsule when overflowing.
+        LaunchedEffect(activeTabId, count, requiresScroll, totalWidth) {
+            if (requiresScroll) {
+                val activeIndex = tabs.indexOfFirst { it.id == activeTabId }.coerceAtLeast(0)
+                val targetPx =
+                    with(density) {
+                        val centerOffset = (totalWidth - activeWidth) / 2
+                        (((inactiveWidth + itemSpacing) * activeIndex) - centerOffset)
+                            .toPx()
+                            .toInt()
+                            .coerceAtLeast(0)
+                    }
+                scrollState.animateScrollTo(targetPx, GlideMotion.spatialFastSpring())
+            }
+        }
+
+        val slotWidthPx = with(density) { (inactiveWidth + itemSpacing).toPx().coerceAtLeast(1f) }
+        val scrubDraggableState = rememberDraggableState { delta ->
+            if (!requiresScroll && count > 1 && interactive) {
+                onDragDelta(delta, slotWidthPx)
+            }
+        }
+
+        val stripModifier =
+            if (requiresScroll) {
+                Modifier.fillMaxSize().horizontalScroll(scrollState)
+            } else {
+                Modifier.fillMaxSize()
+                    .draggable(
+                        state = scrubDraggableState,
+                        orientation = Orientation.Horizontal,
+                        enabled = interactive && count > 1,
+                        onDragStopped = { onDragStopped() },
+                    )
+            }
+
+        val pillOffsetX: Dp =
+            if (count <= 1) 0.dp else (inactiveWidth + itemSpacing) * clampedProgress
+
+        Box(modifier = stripModifier) {
+            // Single continuous sliding pill indicator locked 1:1 with HorizontalPager progress.
+            if (tabs.isNotEmpty()) {
+                Box(
+                    modifier =
+                        Modifier
+                            .offset(x = pillOffsetX)
+                            .width(activeWidth)
+                            .fillMaxHeight()
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.secondaryContainer)
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxHeight(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(itemSpacing),
+            ) {
+                tabs.forEachIndexed { index, tab ->
+                    val focus = (1f - abs(index - clampedProgress)).coerceIn(0f, 1f)
+                    val itemWidth = if (count <= 1) totalWidth else lerp(inactiveWidth, activeWidth, focus)
+                    TabCapsuleItem(
+                        tab = tab,
+                        isActive = tab.id == activeTabId,
+                        focusFraction = focus,
+                        interactive = interactive,
+                        onClick = { onTabClick(tab.id) },
+                        onLongPress = { onTabLongPress(tab.id) },
+                        modifier = Modifier.width(itemWidth).fillMaxHeight(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun TabCapsuleItem(
+    tab: BrowserTab,
+    isActive: Boolean,
+    focusFraction: Float,
+    interactive: Boolean,
+    onClick: () -> Unit,
+    onLongPress: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val haptic = LocalHapticFeedback.current
+    val newTabLabel = stringResource(R.string.new_tab_title)
+    val displayTitle =
+        when {
+            tab.isNewTab -> newTabLabel
+            tab.title.isNotBlank() -> tab.title
+            else -> UrlUtils.extractDomain(tab.url).ifBlank { newTabLabel }
+        }
+
+    val contentColor =
+        androidx.compose.ui.graphics.lerp(
+            MaterialTheme.colorScheme.onSurfaceVariant,
+            MaterialTheme.colorScheme.onSecondaryContainer,
+            focusFraction,
+        )
+
+    val accessibilityLabel =
+        if (isActive) {
+            stringResource(R.string.tab_content_desc_fmt, displayTitle)
+        } else {
+            stringResource(R.string.tab_inactive_content_desc_fmt, displayTitle)
+        }
+
+    val horizontalPadding = lerp(0.dp, 14.dp, focusFraction)
+
+    Box(
+        modifier =
+            modifier
+                .clip(CircleShape)
+                .testTag(if (isActive) "active_tab_pill" else "tab_pill_${tab.id}")
+                .semantics { contentDescription = accessibilityLabel }
+                .combinedClickable(
+                    enabled = interactive,
+                    onClick = onClick,
+                    onLongClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onLongPress()
+                    },
+                )
+                .padding(horizontal = horizontalPadding),
+        contentAlignment = if (focusFraction > 0.35f) Alignment.CenterStart else Alignment.Center,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement =
+                if (focusFraction > 0.35f) Arrangement.Start else Arrangement.Center,
+            modifier = if (focusFraction > 0.35f) Modifier.fillMaxWidth() else Modifier,
+        ) {
+            SiteIconBadge(
+                bitmap = tab.iconBitmap,
+                isLoading = tab.isLoading && !tab.isNewTab,
+                tint = contentColor,
+                size = 20.dp,
+            )
+
+            if (focusFraction > 0.15f) {
+                Spacer(modifier = Modifier.width(lerp(0.dp, 10.dp, focusFraction)))
+                Text(
+                    text = displayTitle,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                    color = contentColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier =
+                        Modifier.weight(1f).graphicsLayer {
+                            alpha = ((focusFraction - 0.15f) / 0.85f).coerceIn(0f, 1f)
+                        },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun SiteIconBadge(
+    bitmap: Bitmap?,
+    isLoading: Boolean = false,
+    tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    size: Dp = 20.dp,
+    fallbackIconSize: Dp = size,
+    modifier: Modifier = Modifier,
+) {
+    val iconDesc = stringResource(R.string.tab_icon_content_desc)
+    val imageBitmap = remember(bitmap) { bitmap?.asImageBitmap() }
+
+    Box(
+        modifier = modifier.size(size),
+        contentAlignment = Alignment.Center,
+    ) {
+        when {
+            isLoading -> {
+                CircularProgressIndicator(
+                    modifier = Modifier.size((fallbackIconSize - 2.dp).coerceAtLeast(14.dp)),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                )
+            }
+
+            imageBitmap != null -> {
+                Image(
+                    bitmap = imageBitmap,
+                    contentDescription = iconDesc,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().clip(CircleShape),
+                )
+            }
+
+            else -> {
+                Icon(
+                    imageVector = Icons.Rounded.Public,
+                    contentDescription = iconDesc,
+                    tint = tint,
+                    modifier = Modifier.size(fallbackIconSize),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlusOrCloseButton(
+    isCloseMode: Boolean,
+    interactive: Boolean,
+    onClick: () -> Unit,
+) {
+    val containerColor by animateColorAsState(
+        targetValue =
+            if (isCloseMode) MaterialTheme.colorScheme.secondaryContainer
+            else MaterialTheme.colorScheme.primaryContainer,
+        animationSpec = GlideMotion.effectsSpring(),
+        label = "plusContainerColor",
+    )
+    val iconColor by animateColorAsState(
+        targetValue =
+            if (isCloseMode) MaterialTheme.colorScheme.onSecondaryContainer
+            else MaterialTheme.colorScheme.onPrimaryContainer,
+        animationSpec = GlideMotion.effectsSpring(),
+        label = "plusIconColor",
+    )
+    val rotation by animateFloatAsState(
+        targetValue = if (isCloseMode) 90f else 0f,
+        animationSpec = GlideMotion.spatialFastSpring(),
+        label = "plusRotation",
+    )
+
+    val desc =
+        if (isCloseMode) stringResource(R.string.action_close_sheet)
+        else stringResource(R.string.action_new_tab)
+
+    Surface(
+        onClick = { if (interactive) onClick() },
+        enabled = interactive,
+        shape = CircleShape,
+        color = containerColor,
+        tonalElevation = 3.dp,
+        shadowElevation = 6.dp,
+        modifier =
+            Modifier
+                .size(GlideChromeMetrics.CapsuleHeight)
+                .testTag(if (isCloseMode) "close_url_sheet_button" else "new_tab_plus_button"),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            AnimatedContent(
+                targetState = isCloseMode,
+                transitionSpec = {
+                    (fadeIn(GlideMotion.effectsSpring()) + scaleIn(GlideMotion.spatialFastSpring()))
+                        .togetherWith(
+                            fadeOut(GlideMotion.effectsSpring()) +
+                                scaleOut(GlideMotion.spatialFastSpring())
+                        )
+                },
+                label = "plusCloseIcon",
+            ) { closing ->
+                Icon(
+                    imageVector = if (closing) Icons.Rounded.Close else Icons.Rounded.Add,
+                    contentDescription = desc,
+                    tint = iconColor,
+                    modifier = Modifier.size(24.dp).rotate(if (closing) 0f else rotation),
+                )
+            }
+        }
+    }
+}

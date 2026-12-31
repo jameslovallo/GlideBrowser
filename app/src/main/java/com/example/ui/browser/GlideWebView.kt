@@ -1,0 +1,619 @@
+package com.example.ui.browser
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.os.Handler
+import android.os.Looper
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.WifiOff
+import androidx.compose.material3.BottomAppBarDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.example.R
+import com.example.ui.browser.components.GlideChromeMetrics
+import com.example.ui.theme.GlideMotion
+import com.example.web.UrlUtils
+import com.example.web.WebPageScripts
+import kotlin.math.abs
+
+/**
+ * Custom WebView supporting pull-to-refresh strictly when scrolled to the very top,
+ * smooth scroll delta reporting for auto-hiding bottom chrome, and periodic nav color sampling.
+ */
+class GlideWebView(context: Context) : WebView(context) {
+    var onScrollDelta: ((scrollY: Int, deltaY: Int) -> Unit)? = null
+    var onPullProgressChanged: ((Float) -> Unit)? = null
+    var onPullRefreshTriggered: (() -> Unit)? = null
+    var onPlayingVideoLongPressed: ((rawJson: String?, cookieHeader: String?, userAgent: String?) -> Unit)? = null
+
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+    private val longPressTimeoutMs = ViewConfiguration.getLongPressTimeout().toLong()
+    private val refreshThresholdPx = 110f * resources.displayMetrics.density
+    private var startX = 0f
+    private var startY = 0f
+    private var isPulling = false
+    private var currentPullProgress = 0f
+    private var lastReportedScrollY = 0
+    private var pendingVideoLongPress = false
+
+    private val videoLongPressRunnable = Runnable {
+        if (!pendingVideoLongPress || isPulling || width <= 0 || height <= 0) return@Runnable
+        pendingVideoLongPress = false
+        val normX = (startX / width.toFloat()).toDouble().coerceIn(0.0, 1.0)
+        val normY = (startY / height.toFloat()).toDouble().coerceIn(0.0, 1.0)
+        evaluateJavascript(WebPageScripts.hitTestPlayingVideoJs(normX, normY)) { raw ->
+            if (!raw.isNullOrBlank() && raw != "null" && raw != "\"null\"") {
+                // Cancel WebView's own text selection/context menu when popping out a playing video.
+                cancelLongPress()
+                performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                val now = android.os.SystemClock.uptimeMillis()
+                val cancelEvent = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, startX, startY, 0)
+                super.onTouchEvent(cancelEvent)
+                cancelEvent.recycle()
+
+                val pageUrl = url
+                val cookie =
+                    try {
+                        if (!pageUrl.isNullOrBlank()) CookieManager.getInstance().getCookie(pageUrl) else null
+                    } catch (_: Exception) {
+                        null
+                    }
+                val ua = settings.userAgentString
+                onPlayingVideoLongPressed?.invoke(raw, cookie, ua)
+            }
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        pendingVideoLongPress = false
+        removeCallbacks(videoLongPressRunnable)
+        super.onDetachedFromWindow()
+    }
+
+    override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
+        super.onScrollChanged(l, t, oldl, oldt)
+        val deltaY = t - lastReportedScrollY
+        lastReportedScrollY = t
+        if (deltaY != 0 || t == 0) {
+            onScrollDelta?.invoke(t, deltaY)
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                startX = event.x
+                startY = event.y
+                isPulling = false
+                currentPullProgress = 0f
+                pendingVideoLongPress = true
+                removeCallbacks(videoLongPressRunnable)
+                postDelayed(videoLongPressRunnable, (longPressTimeoutMs - 100L).coerceAtLeast(180L))
+            }
+
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                pendingVideoLongPress = false
+                removeCallbacks(videoLongPressRunnable)
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                val dx = event.x - startX
+                val dy = event.y - startY
+                if (pendingVideoLongPress && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
+                    pendingVideoLongPress = false
+                    removeCallbacks(videoLongPressRunnable)
+                }
+                if (!isPulling && scrollY == 0 && dy > touchSlop && dy > abs(dx) * 1.4f) {
+                    isPulling = true
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                }
+                if (isPulling) {
+                    if (dy <= 0f) {
+                        isPulling = false
+                        currentPullProgress = 0f
+                        onPullProgressChanged?.invoke(0f)
+                        return super.onTouchEvent(event)
+                    }
+                    val damped = (dy * 0.52f) / refreshThresholdPx
+                    currentPullProgress = damped.coerceIn(0f, 1.4f)
+                    onPullProgressChanged?.invoke(currentPullProgress)
+                    return true
+                }
+            }
+
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                pendingVideoLongPress = false
+                removeCallbacks(videoLongPressRunnable)
+                if (isPulling) {
+                    val shouldRefresh =
+                        event.actionMasked == MotionEvent.ACTION_UP && currentPullProgress >= 1f
+                    isPulling = false
+                    currentPullProgress = 0f
+                    onPullProgressChanged?.invoke(0f)
+                    if (shouldRefresh) {
+                        onPullRefreshTriggered?.invoke()
+                    }
+                    return true
+                }
+            }
+        }
+        return super.onTouchEvent(event)
+    }
+}
+
+/**
+ * HorizontalPager hosting pooled GlideWebView instances so tab transitions slide
+ * smoothly in lockstep with the floating capsule pill indicator while preserving
+ * each tab's WebView scroll position and history.
+ */
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun GlideWebViewPager(
+    tabs: List<BrowserTab>,
+    pagerState: PagerState,
+    commands: List<WebCommand>,
+    onConsumeCommand: (WebCommand) -> Unit,
+    onRetryTab: (String) -> Unit,
+    onPageStarted: (tabId: String, url: String, canGoBack: Boolean, canGoForward: Boolean) -> Unit,
+    onPageFinished: (tabId: String, url: String, title: String?, canGoBack: Boolean, canGoForward: Boolean) -> Unit,
+    onProgressChanged: (tabId: String, progress: Int) -> Unit,
+    onTitleChanged: (tabId: String, title: String?) -> Unit,
+    onHistoryChanged: (tabId: String, canGoBack: Boolean, canGoForward: Boolean) -> Unit,
+    onFaviconReceived: (tabId: String, bitmap: Bitmap?) -> Unit,
+    onMetadataExtracted: (tabId: String, pageUrl: String, rawJson: String?) -> Unit,
+    onNavColorExtracted: (tabId: String, rawJson: String?) -> Unit,
+    onFixedHeightDetected: (tabId: String, rawJson: String?) -> Unit,
+    onArticleExtracted: (sourceUrl: String, rawJson: String?) -> Unit,
+    onPageError: (tabId: String, description: String?) -> Unit,
+    onScrollChanged: (tabId: String, scrollY: Int, deltaY: Int) -> Unit,
+    onPullProgress: (Float) -> Unit,
+    onPullRefresh: () -> Unit,
+    onPlayingVideoLongPressed: (tabId: String, rawJson: String?, cookieHeader: String?, userAgent: String?) -> Unit,
+    suspendBackgroundWebViews: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val webViewPool = remember { mutableStateMapOf<String, GlideWebView>() }
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    val lastColorSampleTime = remember { mutableMapOf<String, Long>() }
+    val lastRequestedUrls = remember { mutableMapOf<String, String>() }
+
+    val latestOnPageStarted by rememberUpdatedState(onPageStarted)
+    val latestOnPageFinished by rememberUpdatedState(onPageFinished)
+    val latestOnProgressChanged by rememberUpdatedState(onProgressChanged)
+    val latestOnTitleChanged by rememberUpdatedState(onTitleChanged)
+    val latestOnHistoryChanged by rememberUpdatedState(onHistoryChanged)
+    val latestOnFaviconReceived by rememberUpdatedState(onFaviconReceived)
+    val latestOnMetadataExtracted by rememberUpdatedState(onMetadataExtracted)
+    val latestOnNavColorExtracted by rememberUpdatedState(onNavColorExtracted)
+    val latestOnFixedHeightDetected by rememberUpdatedState(onFixedHeightDetected)
+    val latestOnArticleExtracted by rememberUpdatedState(onArticleExtracted)
+    val latestOnPageError by rememberUpdatedState(onPageError)
+    val latestOnScrollChanged by rememberUpdatedState(onScrollChanged)
+    val latestOnPullProgress by rememberUpdatedState(onPullProgress)
+    val latestOnPullRefresh by rememberUpdatedState(onPullRefresh)
+    val latestOnPlayingVideoLongPressed by rememberUpdatedState(onPlayingVideoLongPressed)
+
+    fun createConfiguredWebView(context: Context, tabId: String): GlideWebView {
+        return GlideWebView(context).apply {
+            layoutParams =
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                )
+            overScrollMode = View.OVER_SCROLL_NEVER
+            settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                allowFileAccess = false
+                allowContentAccess = false
+                javaScriptCanOpenWindowsAutomatically = false
+                setSupportMultipleWindows(false)
+                setSupportZoom(true)
+                builtInZoomControls = true
+                displayZoomControls = false
+                useWideViewPort = true
+                loadWithOverviewMode = true
+                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                cacheMode = WebSettings.LOAD_DEFAULT
+            }
+
+            onScrollDelta = { scrollY, deltaY ->
+                latestOnScrollChanged(tabId, scrollY, deltaY)
+                val now = System.currentTimeMillis()
+                val last = lastColorSampleTime[tabId] ?: 0L
+                if (now - last > 180L) {
+                    lastColorSampleTime[tabId] = now
+                    evaluateJavascript(WebPageScripts.EXTRACT_NAV_COLOR_JS) { raw ->
+                        latestOnNavColorExtracted(tabId, raw)
+                    }
+                }
+            }
+
+            onPullProgressChanged = { progress -> latestOnPullProgress(progress) }
+            onPullRefreshTriggered = { latestOnPullRefresh() }
+            this.onPlayingVideoLongPressed = { rawJson, cookieHeader, userAgent ->
+                latestOnPlayingVideoLongPressed(tabId, rawJson, cookieHeader, userAgent)
+            }
+
+            webChromeClient =
+                object : WebChromeClient() {
+                    override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                        latestOnProgressChanged(tabId, newProgress)
+                    }
+
+                    override fun onReceivedTitle(view: WebView?, title: String?) {
+                        latestOnTitleChanged(tabId, title)
+                    }
+
+                    override fun onReceivedIcon(view: WebView?, icon: Bitmap?) {
+                        latestOnFaviconReceived(tabId, icon)
+                    }
+                }
+
+            webViewClient =
+                object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(
+                        view: WebView?,
+                        request: WebResourceRequest?,
+                    ): Boolean {
+                        val uri = request?.url ?: return true
+                        val scheme = uri.scheme?.lowercase() ?: return true
+                        if (scheme == "http" || scheme == "https") {
+                            return false
+                        }
+                        if (scheme == "mailto" || scheme == "tel") {
+                            return try {
+                                val intent = Intent(Intent.ACTION_VIEW, uri)
+                                context.startActivity(intent)
+                                true
+                            } catch (_: Exception) {
+                                true
+                            }
+                        }
+                        return true
+                    }
+
+                    override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                        if (url.isNullOrBlank()) return
+                        latestOnPageStarted(
+                            tabId,
+                            url,
+                            view?.canGoBack() == true,
+                            view?.canGoForward() == true,
+                        )
+                    }
+
+                    override fun doUpdateVisitedHistory(
+                        view: WebView?,
+                        url: String?,
+                        isReload: Boolean,
+                    ) {
+                        latestOnHistoryChanged(
+                            tabId,
+                            view?.canGoBack() == true,
+                            view?.canGoForward() == true,
+                        )
+                        if (view != null && !url.isNullOrBlank()) {
+                            mainHandler.postDelayed(
+                                {
+                                    if (view.url == url) {
+                                        view.evaluateJavascript(WebPageScripts.DETECT_FIXED_HEIGHT_JS) { raw ->
+                                            latestOnFixedHeightDetected(tabId, raw)
+                                        }
+                                    }
+                                },
+                                400L,
+                            )
+                        }
+                    }
+
+                    override fun onPageFinished(view: WebView?, url: String?) {
+                        if (view == null || url.isNullOrBlank()) return
+                        latestOnPageFinished(
+                            tabId,
+                            url,
+                            view.title,
+                            view.canGoBack(),
+                            view.canGoForward(),
+                        )
+                        view.evaluateJavascript(WebPageScripts.EXTRACT_METADATA_AND_COLOR_JS) { raw ->
+                            latestOnMetadataExtracted(tabId, url, raw)
+                        }
+                        mainHandler.postDelayed(
+                            {
+                                if (view.url == url) {
+                                    view.evaluateJavascript(WebPageScripts.EXTRACT_NAV_COLOR_JS) { raw ->
+                                        latestOnNavColorExtracted(tabId, raw)
+                                    }
+                                    view.evaluateJavascript(WebPageScripts.DETECT_FIXED_HEIGHT_JS) { raw ->
+                                        latestOnFixedHeightDetected(tabId, raw)
+                                    }
+                                }
+                            },
+                            650L,
+                        )
+                    }
+
+                    override fun onReceivedError(
+                        view: WebView?,
+                        request: WebResourceRequest?,
+                        error: WebResourceError?,
+                    ) {
+                        if (request?.isForMainFrame == true) {
+                            latestOnPageError(tabId, error?.description?.toString())
+                        }
+                    }
+                }
+        }
+    }
+
+    // Handle queued imperative WebView commands.
+    LaunchedEffect(commands) {
+        val next = commands.firstOrNull() ?: return@LaunchedEffect
+        when (next) {
+            is WebCommand.LoadUrl -> {
+                if (UrlUtils.isSafeHttpUrl(next.url)) {
+                    val wv = webViewPool[next.tabId]
+                    if (wv != null && lastRequestedUrls[next.tabId] != next.url && wv.url != next.url) {
+                        lastRequestedUrls[next.tabId] = next.url
+                        wv.loadUrl(next.url)
+                    }
+                }
+                onConsumeCommand(next)
+            }
+
+            is WebCommand.GoBack -> {
+                webViewPool[next.tabId]?.let { if (it.canGoBack()) it.goBack() }
+                onConsumeCommand(next)
+            }
+
+            is WebCommand.GoForward -> {
+                webViewPool[next.tabId]?.let { if (it.canGoForward()) it.goForward() }
+                onConsumeCommand(next)
+            }
+
+            is WebCommand.Reload -> {
+                webViewPool[next.tabId]?.reload()
+                onConsumeCommand(next)
+            }
+
+            is WebCommand.ExtractArticle -> {
+                val wv = webViewPool[next.tabId]
+                val currentUrl = wv?.url.orEmpty()
+                if (wv != null) {
+                    wv.evaluateJavascript(WebPageScripts.EXTRACT_ARTICLE_JS) { raw ->
+                        latestOnArticleExtracted(currentUrl, raw)
+                    }
+                } else {
+                    latestOnArticleExtracted(currentUrl, null)
+                }
+                onConsumeCommand(next)
+            }
+
+            is WebCommand.DestroyTab -> {
+                webViewPool.remove(next.tabId)?.let { wv ->
+                    (wv.parent as? ViewGroup)?.removeView(wv)
+                    wv.onPause()
+                    wv.loadUrl("about:blank")
+                    wv.stopLoading()
+                    wv.destroy()
+                }
+                lastColorSampleTime.remove(next.tabId)
+                lastRequestedUrls.remove(next.tabId)
+                onConsumeCommand(next)
+            }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            mainHandler.removeCallbacksAndMessages(null)
+            webViewPool.values.forEach { wv ->
+                (wv.parent as? ViewGroup)?.removeView(wv)
+                wv.onPause()
+                wv.loadUrl("about:blank")
+                wv.stopLoading()
+                wv.destroy()
+            }
+            webViewPool.clear()
+            lastRequestedUrls.clear()
+        }
+    }
+
+    LaunchedEffect(pagerState.currentPage, suspendBackgroundWebViews, tabs) {
+        val activeTabId = tabs.getOrNull(pagerState.currentPage)?.id
+        webViewPool.forEach { (tabId, wv) ->
+            if (!suspendBackgroundWebViews && tabId == activeTabId) {
+                wv.onResume()
+            } else {
+                wv.onPause()
+            }
+        }
+    }
+
+    HorizontalPager(
+        state = pagerState,
+        userScrollEnabled = false,
+        beyondViewportPageCount = 1,
+        key = { index -> tabs.getOrNull(index)?.id ?: "page_$index" },
+        modifier = modifier.fillMaxSize(),
+    ) { pageIndex ->
+        val tab = tabs.getOrNull(pageIndex) ?: return@HorizontalPager
+        val navBarBottom =
+            WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val targetBottomReserve =
+            if (tab.isFixedHeight) {
+                GlideChromeMetrics.BottomAppBarReservedHeight + navBarBottom
+            } else {
+                0.dp
+            }
+        val animatedBottomReserve by animateDpAsState(
+            targetValue = targetBottomReserve,
+            animationSpec = GlideMotion.spatialFastSpring(),
+            label = "fixedPageBottomReserve",
+        )
+
+        Column(modifier = Modifier.fillMaxSize()) {
+            Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { context ->
+                        FrameLayout(context).apply { clipChildren = true }
+                    },
+                    update = { container ->
+                        val webView =
+                            webViewPool.getOrPut(tab.id) {
+                                createConfiguredWebView(container.context, tab.id).also { created ->
+                                    if (UrlUtils.isSafeHttpUrl(tab.url)) {
+                                        lastRequestedUrls[tab.id] = tab.url
+                                        created.loadUrl(tab.url)
+                                    }
+                                }
+                            }
+
+                        if (webView.parent !== container) {
+                            (webView.parent as? ViewGroup)?.removeView(webView)
+                            container.removeAllViews()
+                            container.addView(webView)
+                        }
+                        val isCurrentVisiblePage =
+                            !suspendBackgroundWebViews && pageIndex == pagerState.currentPage
+                        if (isCurrentVisiblePage) {
+                            webView.onResume()
+                        } else {
+                            webView.onPause()
+                        }
+                        webView.visibility = View.VISIBLE
+
+                        if (
+                            UrlUtils.isSafeHttpUrl(tab.url) &&
+                                lastRequestedUrls[tab.id] != tab.url &&
+                                webView.url.isNullOrBlank() &&
+                                webView.progress == 0
+                        ) {
+                            lastRequestedUrls[tab.id] = tab.url
+                            webView.loadUrl(tab.url)
+                        }
+                    },
+                    onRelease = { container ->
+                        // Pause and detach from recycled pager slot without destroying the pooled WebView.
+                        (container.getChildAt(0) as? GlideWebView)?.onPause()
+                        container.removeAllViews()
+                    },
+                )
+
+                // Per-page error overlay slides cleanly with its tab.
+                if (tab.errorMessage != null) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxSize().padding(32.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.WifiOff,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(40.dp),
+                            )
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Text(
+                                text = stringResource(R.string.error_page_title),
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = tab.errorMessage,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                            )
+                            Spacer(modifier = Modifier.height(20.dp))
+                            FilledTonalButton(
+                                onClick = { onRetryTab(tab.id) },
+                                modifier = Modifier.testTag("error_retry_button"),
+                            ) {
+                                Text(text = stringResource(R.string.error_page_retry))
+                            }
+                        }
+                    }
+                }
+
+                // Per-page hairline loading bar flush with the top edge.
+                if (tab.isLoading && tab.progress in 1..99) {
+                    LinearProgressIndicator(
+                        progress = { tab.progress / 100f },
+                        modifier = Modifier.fillMaxWidth().height(2.5.dp).align(Alignment.TopCenter),
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = Color.Transparent,
+                    )
+                }
+            }
+
+            if (animatedBottomReserve > 0.dp) {
+                Box(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .height(animatedBottomReserve)
+                            .background(BottomAppBarDefaults.containerColor)
+                            .testTag("fixed_page_bottom_bar_space")
+                )
+            }
+        }
+    }
+}

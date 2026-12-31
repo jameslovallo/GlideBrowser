@@ -1,0 +1,6 @@
+{
+  "name": "Glide",
+  "description": "A Material 3 Expressive Android web browser with floating capsule tabs, dynamic status bar matching, pull-to-refresh, and reading mode.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

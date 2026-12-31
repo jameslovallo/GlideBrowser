@@ -1,0 +1,32 @@
+package com.example.data
+
+import com.example.web.UrlUtils
+import kotlinx.coroutines.flow.Flow
+
+class FavoritesRepository(private val favoriteDao: FavoriteDao) {
+    val favorites: Flow<List<FavoriteEntity>> = favoriteDao.observeAll()
+
+    suspend fun toggleFavorite(url: String, title: String, iconUrl: String? = null): Boolean {
+        val cleanUrl = url.trim()
+        if (!UrlUtils.isSafeHttpUrl(cleanUrl)) return false
+        val existing = favoriteDao.getByUrl(cleanUrl)
+        return if (existing != null) {
+            favoriteDao.deleteByUrl(cleanUrl)
+            false
+        } else {
+            val safeTitle = title.trim().ifEmpty { UrlUtils.extractDomain(cleanUrl) }
+            favoriteDao.insert(
+                FavoriteEntity(
+                    url = cleanUrl,
+                    title = safeTitle,
+                    iconUrl = iconUrl?.takeIf { UrlUtils.isSafeHttpUrl(it) },
+                )
+            )
+            true
+        }
+    }
+
+    suspend fun removeFavorite(url: String) {
+        favoriteDao.deleteByUrl(url)
+    }
+}
