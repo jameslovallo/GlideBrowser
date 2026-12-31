@@ -2,9 +2,11 @@ package com.example.ui.browser
 
 import android.app.Activity
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Rect
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -12,11 +14,14 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -48,6 +53,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
@@ -168,22 +174,50 @@ fun BrowserScreen(
         }
     }
 
-    Box(
+    BoxWithConstraints(
         modifier =
             Modifier
                 .fillMaxSize()
                 .background(if (isInPictureInPicture && dockedVideo != null) Color.Black else surfaceColor)
     ) {
-        if (isInPictureInPicture && dockedVideo != null) {
-            DockedVideoPane(
-                video = dockedVideo,
-                isInPictureInPicture = true,
-                onVideoBoundsChanged = onVideoBoundsChanged,
-                onCastClick = onCastVideo,
-                onCloseClick = viewModel::closeDockedVideo,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
+        val renderedVideo = dockedVideo ?: lastRenderedVideo
+        val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        val isLandscapeScreen =
+            LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val isLandscapeVideo = (dockedVideo?.aspectRatio ?: 1f) > 1f
+        val isFullscreenVideo =
+            dockedVideo != null &&
+                !isInPictureInPicture &&
+                isLandscapeScreen &&
+                isLandscapeVideo
+        val portraitVideoHeight =
+            dockedVideo?.let { video ->
+                val aspect = video.aspectRatio.takeIf { it.isFinite() && it > 0f } ?: (16f / 9f)
+                (maxWidth / aspect).coerceAtMost(maxHeight / 3f)
+            } ?: 0.dp
+        val videoHeightTarget =
+            when {
+                isInPictureInPicture -> maxHeight
+                dockedVideo == null -> 0.dp
+                isFullscreenVideo -> maxHeight
+                else -> portraitVideoHeight
+            }
+        val videoTopInsetTarget =
+            if (dockedVideo != null && !isInPictureInPicture && !isFullscreenVideo) {
+                statusBarTop
+            } else {
+                0.dp
+            }
+        val animatedVideoHeight by animateDpAsState(
+            targetValue = videoHeightTarget,
+            animationSpec = GlideMotion.spatialFastSpring(),
+            label = "videoPaneHeight",
+        )
+        val animatedVideoTopInset by animateDpAsState(
+            targetValue = videoTopInsetTarget,
+            animationSpec = GlideMotion.spatialFastSpring(),
+            label = "videoPaneTopInset",
+        )
 
         Column(modifier = Modifier.fillMaxSize()) {
             // Keep content clear of the system status bar without a dynamic color backdrop.
@@ -194,6 +228,8 @@ fun BrowserScreen(
                             .fillMaxWidth()
                             .windowInsetsPadding(WindowInsets.statusBars)
                 )
+                // Reserve the split-out video pane's height so tabs sit below it.
+                Spacer(modifier = Modifier.height(animatedVideoHeight))
             }
 
             // Main full-bleed viewport area hosting the linked tab pager (kept alive in PiP).
@@ -390,26 +426,29 @@ fun BrowserScreen(
                     )
                 }
 
-                // Full-screen video overlay opened by pressing and holding a playing video.
-                AnimatedVisibility(
-                    visible = dockedVideo != null,
-                    enter = fadeIn(GlideMotion.effectsSpring()),
-                    exit = fadeOut(GlideMotion.effectsSpring()),
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    val renderedVideo = dockedVideo ?: lastRenderedVideo
-                    if (renderedVideo != null) {
-                        DockedVideoPane(
-                            video = renderedVideo,
-                            isInPictureInPicture = false,
-                            onVideoBoundsChanged = onVideoBoundsChanged,
-                            onCastClick = onCastVideo,
-                            onCloseClick = viewModel::closeDockedVideo,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                }
             }
+        }
+
+        // Split-out video pane: top pane using the video aspect ratio in portrait,
+        // and full-screen with object-fit cover in landscape when the video is landscape.
+        if (
+            renderedVideo != null &&
+                (isInPictureInPicture || dockedVideo != null || animatedVideoHeight > 0.dp)
+        ) {
+            DockedVideoPane(
+                video = renderedVideo,
+                isInPictureInPicture = isInPictureInPicture,
+                fillScreen = isFullscreenVideo,
+                onVideoBoundsChanged = onVideoBoundsChanged,
+                onCastClick = onCastVideo,
+                onCloseClick = viewModel::closeDockedVideo,
+                modifier =
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .padding(top = animatedVideoTopInset)
+                        .height(animatedVideoHeight),
+            )
         }
     }
 }

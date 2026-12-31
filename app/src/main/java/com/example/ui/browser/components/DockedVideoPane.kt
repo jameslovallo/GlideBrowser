@@ -33,6 +33,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,6 +66,7 @@ import com.example.web.WebPageScripts
 fun DockedVideoPane(
     video: DockedVideo,
     isInPictureInPicture: Boolean,
+    fillScreen: Boolean = false,
     onVideoBoundsChanged: (Rect) -> Unit,
     onCastClick: () -> Unit,
     onCloseClick: () -> Unit,
@@ -88,6 +90,7 @@ fun DockedVideoPane(
     ) {
         FullPageVideoWebView(
             video = video,
+            useCover = fillScreen,
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -157,16 +160,14 @@ fun DockedVideoPane(
 @Composable
 private fun FullPageVideoWebView(
     video: DockedVideo,
+    useCover: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val targetUrl = video.pageUrl
     val startSeconds = if (video.isLive) 0.0 else (video.startPositionMs / 1000.0).coerceAtLeast(0.0)
-    val fullscreenScript =
-        remember(video.id, video.isLive, startSeconds) {
-            WebPageScripts.presentVideoFullscreenJs(startSeconds, video.isLive)
-        }
+    val useCoverState = rememberUpdatedState(useCover)
 
     val videoWebView =
         remember(video.id, targetUrl) {
@@ -211,13 +212,37 @@ private fun FullPageVideoWebView(
 
                         override fun onPageFinished(view: WebView?, url: String?) {
                             if (view == null) return
-                            view.evaluateJavascript(fullscreenScript, null)
+                            val script =
+                                WebPageScripts.presentVideoFullscreenJs(
+                                    startSeconds = startSeconds,
+                                    isLive = video.isLive,
+                                    useCover = useCoverState.value,
+                                )
+                            view.evaluateJavascript(script, null)
                             mainHandler.postDelayed(
-                                { view.evaluateJavascript(fullscreenScript, null) },
+                                {
+                                    view.evaluateJavascript(
+                                        WebPageScripts.presentVideoFullscreenJs(
+                                            startSeconds = startSeconds,
+                                            isLive = video.isLive,
+                                            useCover = useCoverState.value,
+                                        ),
+                                        null,
+                                    )
+                                },
                                 900L,
                             )
                             mainHandler.postDelayed(
-                                { view.evaluateJavascript(fullscreenScript, null) },
+                                {
+                                    view.evaluateJavascript(
+                                        WebPageScripts.presentVideoFullscreenJs(
+                                            startSeconds = startSeconds,
+                                            isLive = video.isLive,
+                                            useCover = useCoverState.value,
+                                        ),
+                                        null,
+                                    )
+                                },
                                 2200L,
                             )
                         }
@@ -237,6 +262,10 @@ private fun FullPageVideoWebView(
             videoWebView.stopLoading()
             videoWebView.destroy()
         }
+    }
+
+    LaunchedEffect(videoWebView, useCover) {
+        videoWebView.evaluateJavascript(WebPageScripts.setVideoObjectFitJs(useCover), null)
     }
 
     AndroidView(

@@ -41,8 +41,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -143,8 +145,6 @@ fun BrowserBottomSheetOverlay(
                                 .fillMaxWidth()
                                 .windowInsetsPadding(WindowInsets.navigationBars)
                                 .padding(
-                                    start = 20.dp,
-                                    end = 20.dp,
                                     top = 20.dp,
                                     bottom = capsuleClearanceBottom,
                                 ),
@@ -154,13 +154,17 @@ fun BrowserBottomSheetOverlay(
                             tab = actionsTab,
                             onSiteClick = { onOpenSiteSettings(actionsTab.id) },
                             siteClickEnabled = !actionsTab.isNewTab,
+                            modifier = Modifier.padding(horizontal = 20.dp),
                         )
 
                         // Flat icon button toolbar: Back, Forward, Favorite, Reading Mode, Share, Close Tab.
                         val isSaved = favoriteUrls.contains(actionsTab.url)
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             FlatToolbarIconButton(
@@ -169,6 +173,7 @@ fun BrowserBottomSheetOverlay(
                                 enabled = actionsTab.canGoBack,
                                 onClick = { onBack(actionsTab.id) },
                                 testTag = "sheet_action_back",
+                                modifier = Modifier.weight(1f),
                             )
                             FlatToolbarIconButton(
                                 icon = Icons.AutoMirrored.Rounded.ArrowForward,
@@ -176,6 +181,7 @@ fun BrowserBottomSheetOverlay(
                                 enabled = actionsTab.canGoForward,
                                 onClick = { onForward(actionsTab.id) },
                                 testTag = "sheet_action_forward",
+                                modifier = Modifier.weight(1f),
                             )
                             FlatToolbarIconButton(
                                 icon =
@@ -190,6 +196,7 @@ fun BrowserBottomSheetOverlay(
                                 highlighted = isSaved,
                                 onClick = { onToggleFavorite(actionsTab.id) },
                                 testTag = "sheet_action_favorite",
+                                modifier = Modifier.weight(1f),
                             )
                             FlatToolbarIconButton(
                                 icon = Icons.AutoMirrored.Rounded.MenuBook,
@@ -197,6 +204,7 @@ fun BrowserBottomSheetOverlay(
                                 enabled = !actionsTab.isNewTab,
                                 onClick = { onOpenReadingMode(actionsTab.id) },
                                 testTag = "sheet_action_reading_mode",
+                                modifier = Modifier.weight(1f),
                             )
                             FlatToolbarIconButton(
                                 icon = Icons.Rounded.Share,
@@ -204,6 +212,7 @@ fun BrowserBottomSheetOverlay(
                                 enabled = !actionsTab.isNewTab,
                                 onClick = { onShare(actionsTab) },
                                 testTag = "sheet_action_share",
+                                modifier = Modifier.weight(1f),
                             )
                             FlatToolbarIconButton(
                                 icon = Icons.Rounded.DeleteOutline,
@@ -211,6 +220,7 @@ fun BrowserBottomSheetOverlay(
                                 enabled = true,
                                 onClick = { onCloseTab(actionsTab.id) },
                                 testTag = "sheet_close_tab_button",
+                                modifier = Modifier.weight(1f),
                             )
                         }
                     }
@@ -262,13 +272,18 @@ private fun TabActionsHeader(
     tab: BrowserTab,
     onSiteClick: () -> Unit,
     siteClickEnabled: Boolean,
+    modifier: Modifier = Modifier,
 ) {
     val domain = UrlUtils.extractDomain(tab.url)
     val title = tab.title.ifBlank { domain }
     val siteSettingsLabel = stringResource(R.string.site_settings_title)
+    val fullUrl = tab.url.trim()
+    val displayUrl =
+        if (fullUrl.startsWith("https://", ignoreCase = true)) fullUrl.substring(8) else fullUrl
+    val clipboard = LocalClipboardManager.current
 
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -299,13 +314,18 @@ private fun TabActionsHeader(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (domain.isNotBlank()) {
+            if (displayUrl.isNotBlank()) {
                 Text(
-                    text = domain,
+                    text = displayUrl,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable { clipboard.setText(AnnotatedString(fullUrl)) }
+                            .testTag("tab_actions_url"),
                 )
             }
         }
@@ -320,6 +340,7 @@ private fun FlatToolbarIconButton(
     highlighted: Boolean = false,
     onClick: () -> Unit,
     testTag: String,
+    modifier: Modifier = Modifier,
 ) {
     val tint =
         when {
@@ -331,7 +352,7 @@ private fun FlatToolbarIconButton(
     IconButton(
         onClick = onClick,
         enabled = enabled,
-        modifier = Modifier.testTag(testTag),
+        modifier = modifier.testTag(testTag),
     ) {
         Icon(
             imageVector = icon,

@@ -796,7 +796,7 @@ class BrowserViewModel(
             val height = json.optDouble("height", 9.0).toFloat()
             val aspectRatio =
                 if (width > 0f && height > 0f && width.isFinite() && height.isFinite()) {
-                    (width / height).coerceIn(0.42f, 2.39f)
+                    (width / height).coerceIn(0.1f, 10f)
                 } else {
                     16f / 9f
                 }

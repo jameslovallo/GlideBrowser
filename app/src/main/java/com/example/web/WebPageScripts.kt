@@ -410,11 +410,17 @@ object WebPageScripts {
      * fixed, top z-indexed full-viewport surface and turns on native controls for regular
      * videos, but not for live streams. Re-applies briefly so late player setup still sticks.
      */
-    fun presentVideoFullscreenJs(startSeconds: Double, isLive: Boolean): String {
+    fun presentVideoFullscreenJs(
+        startSeconds: Double,
+        isLive: Boolean,
+        useCover: Boolean = false,
+    ): String {
         val safeStart = if (startSeconds.isFinite() && startSeconds > 0.0) startSeconds else 0.0
         val liveFlag = if (isLive) "true" else "false"
+        val fitValue = if (useCover) "cover" else "contain"
         return """
             (function() {
+              window.__glideVideoFit = '$fitValue';
               var styleId = 'glide-fullscreen-video-style';
               if (!document.getElementById(styleId)) {
                 var style = document.createElement('style');
@@ -483,7 +489,7 @@ object WebPageScripts {
                 s.setProperty('margin', '0', 'important');
                 s.setProperty('padding', '0', 'important');
                 s.setProperty('border', '0', 'important');
-                s.setProperty('object-fit', 'contain', 'important');
+                s.setProperty('object-fit', window.__glideVideoFit || '$fitValue', 'important');
                 s.setProperty('background', '#000', 'important');
                 s.setProperty('z-index', '2147483647', 'important');
                 s.setProperty('transform', 'none', 'important');
@@ -522,6 +528,23 @@ object WebPageScripts {
                 }
               }, 500);
               window.__glideFullscreenVideoTimer = timer;
+              return 'true';
+            })();
+        """
+    }
+
+    /** Updates the isolated video's object-fit immediately, e.g. after a screen rotation. */
+    fun setVideoObjectFitJs(useCover: Boolean): String {
+        val fitValue = if (useCover) "cover" else "contain"
+        return """
+            (function() {
+              window.__glideVideoFit = '$fitValue';
+              var videos = document.querySelectorAll('video');
+              for (var i = 0; i < videos.length; i++) {
+                try {
+                  videos[i].style.setProperty('object-fit', '$fitValue', 'important');
+                } catch (_) {}
+              }
               return 'true';
             })();
         """
