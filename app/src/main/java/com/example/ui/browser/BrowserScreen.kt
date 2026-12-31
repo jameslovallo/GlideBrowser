@@ -6,22 +6,17 @@ import android.graphics.Rect
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -138,14 +133,16 @@ fun BrowserScreen(
         controller.isAppearanceLightStatusBars = surfaceColor.luminance() > 0.5f
     }
 
-    // Back navigation order: close sheet -> exit reading mode -> WebView history back.
+    // Back navigation order: close video -> close sheet -> exit reading mode -> WebView history back.
     BackHandler(
         enabled =
-            uiState.activeSheet !is ActiveSheet.None ||
+            dockedVideo != null ||
+                uiState.activeSheet !is ActiveSheet.None ||
                 uiState.readingMode !is ReadingModeState.Hidden ||
                 activeTab?.canGoBack == true
     ) {
         when {
+            dockedVideo != null -> viewModel.closeDockedVideo()
             uiState.activeSheet !is ActiveSheet.None -> viewModel.dismissSheet()
             uiState.readingMode !is ReadingModeState.Hidden -> viewModel.exitReadingMode()
             activeTab?.canGoBack == true -> viewModel.goBack(activeTab.id)
@@ -177,6 +174,17 @@ fun BrowserScreen(
                 .fillMaxSize()
                 .background(if (isInPictureInPicture && dockedVideo != null) Color.Black else surfaceColor)
     ) {
+        if (isInPictureInPicture && dockedVideo != null) {
+            DockedVideoPane(
+                video = dockedVideo,
+                isInPictureInPicture = true,
+                onVideoBoundsChanged = onVideoBoundsChanged,
+                onCastClick = onCastVideo,
+                onCloseClick = viewModel::closeDockedVideo,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+
         Column(modifier = Modifier.fillMaxSize()) {
             // Keep content clear of the system status bar without a dynamic color backdrop.
             if (!isInPictureInPicture) {
@@ -188,129 +196,68 @@ fun BrowserScreen(
                 )
             }
 
-            BoxWithConstraints(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                val maxContentHeight = maxHeight
-
-                Column(modifier = Modifier.fillMaxSize()) {
-                    // Persistent video pane above ALL tabs, pushing the entire tab pager down.
-                    AnimatedVisibility(
-                        visible = dockedVideo != null,
-                        enter =
-                            expandVertically(
-                                animationSpec = GlideMotion.spatialFastSpring(),
-                                expandFrom = Alignment.Top,
-                            ) + fadeIn(GlideMotion.effectsSpring()),
-                        exit =
-                            shrinkVertically(
-                                animationSpec = GlideMotion.spatialFastSpring(),
-                                shrinkTowards = Alignment.Top,
-                            ) + fadeOut(GlideMotion.effectsSpring()),
-                    ) {
-                        val renderedVideo = dockedVideo ?: lastRenderedVideo
-                        if (renderedVideo != null) {
-                            Box(
-                                modifier =
-                                    if (isInPictureInPicture) {
-                                        Modifier.fillMaxSize().background(Color.Black)
-                                    } else {
-                                        Modifier.fillMaxWidth().background(Color.Black)
-                                    },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                DockedVideoPane(
-                                    video = renderedVideo,
-                                    isInPictureInPicture = isInPictureInPicture,
-                                    onAspectRatioChanged = viewModel::updateDockedVideoAspectRatio,
-                                    onFallbackToWebView = viewModel::fallbackDockedVideoToWebView,
-                                    onVideoBoundsChanged = onVideoBoundsChanged,
-                                    onCastClick = onCastVideo,
-                                    onCloseClick = viewModel::closeDockedVideo,
-                                    modifier =
-                                        if (isInPictureInPicture) {
-                                            Modifier.fillMaxSize()
-                                        } else {
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .heightIn(max = (maxContentHeight * 0.62f).coerceAtLeast(180.dp))
-                                                .aspectRatio(
-                                                    ratio = renderedVideo.safePipAspectRatio,
-                                                    matchHeightConstraintsFirst = true,
-                                                )
-                                        },
-                                )
-                            }
-                        }
+            // Main full-bleed viewport area hosting the linked tab pager (kept alive in PiP).
+            Box(
+                modifier =
+                    if (isInPictureInPicture) {
+                        Modifier.size(0.dp)
+                    } else {
+                        Modifier.fillMaxWidth().weight(1f)
                     }
-
-                    // Main full-bleed viewport area hosting the linked tab pager (kept alive in PiP).
-                    Box(
-                        modifier =
-                            if (isInPictureInPicture) {
-                                Modifier.size(0.dp)
-                            } else {
-                                Modifier.fillMaxWidth().weight(1f)
-                            }
-                    ) {
-                        if (tabs.isNotEmpty()) {
-                            GlideWebViewPager(
-                                tabs = tabs,
-                                pagerState = pagerState,
-                                commands = commands,
-                                onConsumeCommand = viewModel::consumeCommand,
-                                onRetryTab = viewModel::reload,
-                                onPageStarted = viewModel::onPageStarted,
-                                onPageFinished = viewModel::onPageFinished,
-                                onProgressChanged = viewModel::onProgressChanged,
-                                onTitleChanged = viewModel::onTitleChanged,
-                                onHistoryChanged = viewModel::onHistoryChanged,
-                                onFaviconReceived = viewModel::onChromeFaviconReceived,
-                                onMetadataExtracted = viewModel::onMetadataExtracted,
-                                onNavColorExtracted = viewModel::onNavColorExtracted,
-                                onFixedHeightDetected = viewModel::onFixedHeightDetected,
-                                onArticleExtracted = viewModel::onArticleExtracted,
-                                onPageError = viewModel::onPageError,
-                                onScrollChanged = viewModel::onWebScrollChanged,
-                                onPullProgress = viewModel::onPullProgress,
-                                onPullRefresh = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    viewModel.triggerPullToRefresh()
-                                },
-                                sitePermissions = uiState.sitePermissions,
-                                onPlayingVideoLongPressed = { tabId, rawJson, cookieHeader, userAgent, interceptedM3u8Urls ->
-                                    val metrics = context.resources.displayMetrics
-                                    viewModel.onPlayingVideoLongPressed(
-                                        tabId = tabId,
-                                        rawJsResult = rawJson,
-                                        cookieHeader = cookieHeader,
-                                        userAgent = userAgent,
-                                        interceptedM3u8Urls = interceptedM3u8Urls,
-                                        targetWidthPx = metrics.widthPixels,
-                                        targetHeightPx = metrics.heightPixels,
-                                    )
-                                },
-                                suspendBackgroundWebViews = isInPictureInPicture,
-                                modifier = Modifier.fillMaxSize(),
+            ) {
+                if (tabs.isNotEmpty()) {
+                    GlideWebViewPager(
+                        tabs = tabs,
+                        pagerState = pagerState,
+                        commands = commands,
+                        onConsumeCommand = viewModel::consumeCommand,
+                        onRetryTab = viewModel::reload,
+                        onPageStarted = viewModel::onPageStarted,
+                        onPageFinished = viewModel::onPageFinished,
+                        onProgressChanged = viewModel::onProgressChanged,
+                        onTitleChanged = viewModel::onTitleChanged,
+                        onHistoryChanged = viewModel::onHistoryChanged,
+                        onFaviconReceived = viewModel::onChromeFaviconReceived,
+                        onMetadataExtracted = viewModel::onMetadataExtracted,
+                        onNavColorExtracted = viewModel::onNavColorExtracted,
+                        onFixedHeightDetected = viewModel::onFixedHeightDetected,
+                        onArticleExtracted = viewModel::onArticleExtracted,
+                        onPageError = viewModel::onPageError,
+                        onScrollChanged = viewModel::onWebScrollChanged,
+                        onPullProgress = viewModel::onPullProgress,
+                        onPullRefresh = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            viewModel.triggerPullToRefresh()
+                        },
+                        sitePermissions = uiState.sitePermissions,
+                        onPlayingVideoLongPressed = { tabId, rawJson, userAgent ->
+                            viewModel.onPlayingVideoLongPressed(
+                                tabId = tabId,
+                                rawJsResult = rawJson,
+                                userAgent = userAgent,
                             )
-                        }
+                        },
+                        suspendBackgroundWebViews = isInPictureInPicture,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
 
-                        if (!isInPictureInPicture) {
-                            // Pull-to-refresh circular M3 indicator driven by top-edge overscroll pull.
-                            PullToRefreshBadge(
-                                pullProgress = uiState.pullProgress,
-                                isRefreshing = uiState.isRefreshing,
-                                modifier = Modifier.align(Alignment.TopCenter),
-                            )
+                if (!isInPictureInPicture) {
+                    // Pull-to-refresh circular M3 indicator driven by top-edge overscroll pull.
+                    PullToRefreshBadge(
+                        pullProgress = uiState.pullProgress,
+                        isRefreshing = uiState.isRefreshing,
+                        modifier = Modifier.align(Alignment.TopCenter),
+                    )
 
-                            // Reading mode distraction-free overlay.
-                            ReadingModeOverlay(
-                                state = uiState.readingMode,
-                                fontScale = uiState.readingFontScale,
-                                onExit = viewModel::exitReadingMode,
-                                onDecreaseFont = { viewModel.adjustReadingFontScale(-0.1f) },
-                                onIncreaseFont = { viewModel.adjustReadingFontScale(0.1f) },
-                            )
-                        }
-                    }
+                    // Reading mode distraction-free overlay.
+                    ReadingModeOverlay(
+                        state = uiState.readingMode,
+                        fontScale = uiState.readingFontScale,
+                        onExit = viewModel::exitReadingMode,
+                        onDecreaseFont = { viewModel.adjustReadingFontScale(-0.1f) },
+                        onIncreaseFont = { viewModel.adjustReadingFontScale(0.1f) },
+                    )
                 }
             }
         }
@@ -441,6 +388,26 @@ fun BrowserScreen(
                         onUpdateIntervalChange = viewModel::setAdUpdateIntervalHours,
                         onUpdateNow = viewModel::updateAdFiltersNow,
                     )
+                }
+
+                // Full-screen video overlay opened by pressing and holding a playing video.
+                AnimatedVisibility(
+                    visible = dockedVideo != null,
+                    enter = fadeIn(GlideMotion.effectsSpring()),
+                    exit = fadeOut(GlideMotion.effectsSpring()),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    val renderedVideo = dockedVideo ?: lastRenderedVideo
+                    if (renderedVideo != null) {
+                        DockedVideoPane(
+                            video = renderedVideo,
+                            isInPictureInPicture = false,
+                            onVideoBoundsChanged = onVideoBoundsChanged,
+                            onCastClick = onCastVideo,
+                            onCloseClick = viewModel::closeDockedVideo,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                 }
             }
         }

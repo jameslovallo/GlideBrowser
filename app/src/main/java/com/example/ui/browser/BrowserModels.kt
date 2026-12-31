@@ -69,18 +69,11 @@ data class DockedVideo(
     val id: String,
     val sourceTabId: String,
     val pageUrl: String,
-    val mediaUrl: String,
     val title: String,
     val aspectRatio: Float,
     val startPositionMs: Long,
-    val isBlobOrEmbed: Boolean,
-    val youtubeEmbedUrl: String? = null,
-    val cookieHeader: String? = null,
+    val isLive: Boolean = false,
     val userAgent: String? = null,
-    val forceWebViewFallback: Boolean = false,
-    val isHls: Boolean = false,
-    val maxVideoWidthPx: Int = 0,
-    val maxVideoHeightPx: Int = 0,
 ) {
     /** Clamped strictly inside Android PictureInPictureParams bounds [1:2.39, 2.39:1]. */
     val safePipAspectRatio: Float

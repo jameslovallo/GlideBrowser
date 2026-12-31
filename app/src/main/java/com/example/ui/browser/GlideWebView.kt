@@ -97,7 +97,7 @@ class GlideWebView(context: Context) : WebView(context) {
     var onScrollDelta: ((scrollY: Int, deltaY: Int) -> Unit)? = null
     var onPullProgressChanged: ((Float) -> Unit)? = null
     var onPullRefreshTriggered: (() -> Unit)? = null
-    var onPlayingVideoLongPressed: ((rawJson: String?, cookieHeader: String?, userAgent: String?, interceptedM3u8Urls: List<String>) -> Unit)? = null
+    var onPlayingVideoLongPressed: ((rawJson: String?, userAgent: String?) -> Unit)? = null
 
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private val longPressTimeoutMs = ViewConfiguration.getLongPressTimeout().toLong()
@@ -108,29 +108,6 @@ class GlideWebView(context: Context) : WebView(context) {
     private var currentPullProgress = 0f
     private var lastReportedScrollY = 0
     private var pendingVideoLongPress = false
-    private val detectedM3u8Urls = ArrayDeque<String>()
-
-    fun recordM3u8Url(url: String) {
-        synchronized(detectedM3u8Urls) {
-            detectedM3u8Urls.remove(url)
-            detectedM3u8Urls.addLast(url)
-            while (detectedM3u8Urls.size > 12) {
-                detectedM3u8Urls.removeFirst()
-            }
-        }
-    }
-
-    fun snapshotM3u8Urls(): List<String> {
-        synchronized(detectedM3u8Urls) {
-            return detectedM3u8Urls.toList().asReversed()
-        }
-    }
-
-    fun clearM3u8Urls() {
-        synchronized(detectedM3u8Urls) {
-            detectedM3u8Urls.clear()
-        }
-    }
 
     private val videoLongPressRunnable = Runnable {
         if (!pendingVideoLongPress || isPulling || width <= 0 || height <= 0) return@Runnable
@@ -147,15 +124,8 @@ class GlideWebView(context: Context) : WebView(context) {
                 super.onTouchEvent(cancelEvent)
                 cancelEvent.recycle()
 
-                val pageUrl = url
-                val cookie =
-                    try {
-                        if (!pageUrl.isNullOrBlank()) CookieManager.getInstance().getCookie(pageUrl) else null
-                    } catch (_: Exception) {
-                        null
-                    }
                 val ua = settings.userAgentString
-                onPlayingVideoLongPressed?.invoke(raw, cookie, ua, snapshotM3u8Urls())
+                onPlayingVideoLongPressed?.invoke(raw, ua)
             }
         }
     }
@@ -265,7 +235,7 @@ fun GlideWebViewPager(
     onScrollChanged: (tabId: String, scrollY: Int, deltaY: Int) -> Unit,
     onPullProgress: (Float) -> Unit,
     onPullRefresh: () -> Unit,
-    onPlayingVideoLongPressed: (tabId: String, rawJson: String?, cookieHeader: String?, userAgent: String?, interceptedM3u8Urls: List<String>) -> Unit,
+    onPlayingVideoLongPressed: (tabId: String, rawJson: String?, userAgent: String?) -> Unit,
     sitePermissions: Map<String, SitePermissions> = emptyMap(),
     suspendBackgroundWebViews: Boolean = false,
     modifier: Modifier = Modifier,
@@ -354,8 +324,8 @@ fun GlideWebViewPager(
 
             onPullProgressChanged = { progress -> latestOnPullProgress(progress) }
             onPullRefreshTriggered = { latestOnPullRefresh() }
-            this.onPlayingVideoLongPressed = { rawJson, cookieHeader, userAgent, interceptedM3u8Urls ->
-                latestOnPlayingVideoLongPressed(tabId, rawJson, cookieHeader, userAgent, interceptedM3u8Urls)
+            this.onPlayingVideoLongPressed = { rawJson, userAgent ->
+                latestOnPlayingVideoLongPressed(tabId, rawJson, userAgent)
             }
 
             webChromeClient =
@@ -490,9 +460,6 @@ fun GlideWebViewPager(
                     ): WebResourceResponse? {
                         val req = request ?: return null
                         val reqUrl = req.url?.toString() ?: return null
-                        if (UrlUtils.isM3u8Url(reqUrl)) {
-                            recordM3u8Url(reqUrl)
-                        }
                         if (!req.isForMainFrame) {
                             val snapshot = adBlocker.currentSnapshot()
                             if (snapshot.isActive) {
@@ -508,11 +475,6 @@ fun GlideWebViewPager(
                     override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                         if (url.isNullOrBlank()) return
                         ownerWebView.topPageUrl = url
-                        val prevOrigin = UrlUtils.extractOrigin(lastRequestedUrls[tabId])
-                        val newOrigin = UrlUtils.extractOrigin(url)
-                        if (prevOrigin != null && newOrigin != null && prevOrigin != newOrigin) {
-                            clearM3u8Urls()
-                        }
                         latestOnPageStarted(
                             tabId,
                             url,

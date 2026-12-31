@@ -10,7 +10,6 @@ import com.example.data.OpenTabEntity
 import com.example.data.OpenTabsRepository
 import com.example.data.SitePermission
 import com.example.data.SiteSettingsStore
-import com.example.web.HlsPlaylistSelector
 import com.example.web.SiteIconResolver
 import com.example.web.UrlUtils
 import kotlinx.coroutines.Job
@@ -777,19 +776,14 @@ class BrowserViewModel(
     fun onPlayingVideoLongPressed(
         tabId: String,
         rawJsResult: String?,
-        cookieHeader: String?,
         userAgent: String?,
-        interceptedM3u8Urls: List<String> = emptyList(),
-        targetWidthPx: Int = 1080,
-        targetHeightPx: Int = 1920,
     ) {
         val cleaned = decodeJsJsonString(rawJsResult) ?: return
         if (cleaned == "null" || cleaned.isBlank()) return
         try {
             val json = JSONObject(cleaned)
-            val src = json.optString("src").trim()
             val pageUrl = json.optString("pageUrl").trim()
-            if (!UrlUtils.isSafeHttpUrl(pageUrl) && !UrlUtils.isSafeHttpUrl(src)) return
+            if (!UrlUtils.isSafeHttpUrl(pageUrl)) return
 
             val currentSeconds = json.optDouble("currentTime", 0.0)
             val startMs =
@@ -798,7 +792,6 @@ class BrowserViewModel(
                 } else {
                     0L
                 }
-            val startSec = (startMs / 1000L).coerceAtLeast(0L)
             val width = json.optDouble("width", 16.0).toFloat()
             val height = json.optDouble("height", 9.0).toFloat()
             val aspectRatio =
@@ -807,89 +800,17 @@ class BrowserViewModel(
                 } else {
                     16f / 9f
                 }
-
-            val jsM3u8 = mutableListOf<String>()
-            val jsArr = json.optJSONArray("m3u8Candidates")
-            if (jsArr != null) {
-                for (i in 0 until jsArr.length()) {
-                    val c = jsArr.optString(i).trim()
-                    if (UrlUtils.isM3u8Url(c)) jsM3u8 += c
-                }
-            }
-            val allM3u8Candidates =
-                buildList {
-                    if (UrlUtils.isM3u8Url(src)) add(src)
-                    addAll(jsM3u8)
-                    addAll(interceptedM3u8Urls.filter { UrlUtils.isM3u8Url(it) })
-                }.distinct()
-
-            val isBlob = json.optBoolean("isBlob", false) || src.startsWith("blob:")
-            val isDirectHttp = !isBlob && UrlUtils.isSafeHttpUrl(src)
-            val youtubeEmbed = UrlUtils.extractYouTubeEmbedUrl(pageUrl, startSec)
             val title = json.optString("title").trim().ifEmpty { UrlUtils.extractDomain(pageUrl) }
-            val videoId = "video_${UUID.randomUUID()}"
-            val cleanCookie = cookieHeader?.takeIf { it.isNotBlank() }
-            val cleanUa = userAgent?.takeIf { it.isNotBlank() }
-
-            if (allM3u8Candidates.isNotEmpty()) {
-                // Detect master .m3u8 and select the best variant for the current screen size.
-                viewModelScope.launch {
-                    val selected =
-                        HlsPlaylistSelector.resolveBestPlaybackUrl(
-                            candidates = allM3u8Candidates,
-                            targetWidthPx = targetWidthPx,
-                            targetHeightPx = targetHeightPx,
-                            refererUrl = pageUrl,
-                            cookieHeader = cleanCookie,
-                            userAgent = cleanUa,
-                        )
-                    val chosenUrl = selected?.playbackUrl
-                    val useHls = chosenUrl != null && UrlUtils.isSafeHttpUrl(chosenUrl)
-                    val video =
-                        DockedVideo(
-                            id = videoId,
-                            sourceTabId = tabId,
-                            pageUrl = pageUrl,
-                            mediaUrl = if (useHls) chosenUrl else if (isDirectHttp) src else "",
-                            title = title,
-                            aspectRatio = aspectRatio,
-                            startPositionMs = startMs,
-                            isBlobOrEmbed = !useHls && !isDirectHttp,
-                            youtubeEmbedUrl = youtubeEmbed,
-                            cookieHeader = cleanCookie,
-                            userAgent = cleanUa,
-                            forceWebViewFallback = !useHls && !isDirectHttp,
-                            isHls = useHls,
-                            maxVideoWidthPx = selected?.maxWidthPx ?: targetWidthPx,
-                            maxVideoHeightPx = selected?.maxHeightPx ?: targetHeightPx,
-                        )
-                    _uiState.update { state ->
-                        state.copy(
-                            dockedVideo = video,
-                            isBottomChromeVisible = true,
-                        )
-                    }
-                }
-                return
-            }
-
             val video =
                 DockedVideo(
-                    id = videoId,
+                    id = "video_${UUID.randomUUID()}",
                     sourceTabId = tabId,
                     pageUrl = pageUrl,
-                    mediaUrl = if (isDirectHttp) src else "",
                     title = title,
                     aspectRatio = aspectRatio,
                     startPositionMs = startMs,
-                    isBlobOrEmbed = !isDirectHttp,
-                    youtubeEmbedUrl = youtubeEmbed,
-                    cookieHeader = cleanCookie,
-                    userAgent = cleanUa,
-                    forceWebViewFallback = !isDirectHttp,
-                    isHls = false,
-                    maxVideoWidthPx = targetWidthPx,
-                    maxVideoHeightPx = targetHeightPx,
+                    isLive = json.optBoolean("isLive", false),
+                    userAgent = userAgent?.takeIf { it.isNotBlank() },
                 )
 
             _uiState.update { state ->
@@ -900,25 +821,6 @@ class BrowserViewModel(
             }
         } catch (_: Exception) {
             // Ignore malformed video hit-test result safely.
-        }
-    }
-
-    fun updateDockedVideoAspectRatio(videoId: String, width: Int, height: Int) {
-        if (width <= 0 || height <= 0) return
-        val newRatio = (width.toFloat() / height.toFloat()).coerceIn(0.42f, 2.39f)
-        _uiState.update { state ->
-            val current = state.dockedVideo ?: return@update state
-            if (current.id != videoId) return@update state
-            if (kotlin.math.abs(current.aspectRatio - newRatio) < 0.01f) return@update state
-            state.copy(dockedVideo = current.copy(aspectRatio = newRatio))
-        }
-    }
-
-    fun fallbackDockedVideoToWebView(videoId: String) {
-        _uiState.update { state ->
-            val current = state.dockedVideo ?: return@update state
-            if (current.id != videoId || current.forceWebViewFallback) return@update state
-            state.copy(dockedVideo = current.copy(forceWebViewFallback = true))
         }
     }
 

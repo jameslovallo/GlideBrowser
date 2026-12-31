@@ -381,110 +381,147 @@ object WebPageScripts {
                 }
               }
               if (!match) return 'null';
-              var src = match.currentSrc || match.src || '';
-              if (!src) {
-                var sourceEl = match.querySelector('source[src]');
-                if (sourceEl) src = sourceEl.src || '';
-              }
               var currentTime = isFinite(match.currentTime) ? match.currentTime : 0;
               var vw = match.videoWidth || Math.round(matchRect.width) || 16;
               var vh = match.videoHeight || Math.round(matchRect.height) || 9;
-              var isBlob = src.indexOf('blob:') === 0;
-              var m3u8Candidates = [];
-              function pushM3u8(u) {
-                if (!u || typeof u !== 'string') return;
-                if (u.indexOf('http://') !== 0 && u.indexOf('https://') !== 0) return;
-                if (u.toLowerCase().indexOf('.m3u8') === -1) return;
-                if (m3u8Candidates.indexOf(u) === -1) m3u8Candidates.push(u);
-              }
-              pushM3u8(src);
-              var sources = match.querySelectorAll('source[src]');
-              for (var s = 0; s < sources.length; s++) {
-                pushM3u8(sources[s].src);
-              }
+              var isLive = false;
               try {
-                if (window.performance && typeof performance.getEntriesByType === 'function') {
-                  var entries = performance.getEntriesByType('resource');
-                  for (var e = entries.length - 1; e >= 0 && m3u8Candidates.length < 10; e--) {
-                    var name = entries[e] && entries[e].name;
-                    pushM3u8(name);
-                  }
-                }
+                if (match.duration === Infinity) isLive = true;
+              } catch (_) {}
+              try {
+                var ytPlayer = match.closest ? match.closest('.html5-video-player') : null;
+                if (ytPlayer && ytPlayer.querySelector('.ytp-live')) isLive = true;
               } catch (_) {}
               try { match.pause(); } catch (_) {}
               return JSON.stringify({
-                src: src,
                 currentTime: currentTime,
                 width: vw,
                 height: vh,
                 pageUrl: location.href || '',
                 title: document.title || '',
-                isBlob: isBlob,
-                m3u8Candidates: m3u8Candidates
+                isLive: isLive
               });
             })();
         """
     }
 
     /**
-     * Used strictly inside the dedicated popout fallback WebView (for blob:/MSE videos)
-     * to isolate the primary video full-bleed, seek to the captured timestamp, and keep it playing.
+     * Runs inside the full-page video WebView. Styles the page's HTML5 video element as a
+     * fixed, top z-indexed full-viewport surface and turns on native controls for regular
+     * videos, but not for live streams. Re-applies briefly so late player setup still sticks.
      */
-    fun isolateVideoJs(startSeconds: Double): String {
+    fun presentVideoFullscreenJs(startSeconds: Double, isLive: Boolean): String {
         val safeStart = if (startSeconds.isFinite() && startSeconds > 0.0) startSeconds else 0.0
+        val liveFlag = if (isLive) "true" else "false"
         return """
             (function() {
-              var videos = document.querySelectorAll('video');
-              if (!videos || videos.length === 0) return 'false';
-              var best = null;
-              var bestArea = 0;
-              for (var i = 0; i < videos.length; i++) {
-                var v = videos[i];
-                var r = v.getBoundingClientRect();
-                var area = Math.max(1, r.width) * Math.max(1, r.height);
-                if (area > bestArea) {
-                  bestArea = area;
-                  best = v;
-                }
-              }
-              if (!best) return 'false';
-              for (var j = 0; j < videos.length; j++) {
-                var other = videos[j];
-                if (other !== best) {
-                  try {
-                    other.pause();
-                    other.preload = 'none';
-                  } catch (_) {}
-                }
-              }
-              var styleId = 'glide-popout-video-style';
+              var styleId = 'glide-fullscreen-video-style';
               if (!document.getElementById(styleId)) {
                 var style = document.createElement('style');
                 style.id = styleId;
-                style.textContent = 'html, body { margin: 0 !important; padding: 0 !important; overflow: hidden !important; background: #000 !important; width: 100vw !important; height: 100vh !important; }';
+                style.textContent =
+                  'html, body { overflow: hidden !important; background: #000 !important; }' +
+                  'video::-webkit-media-controls { display: flex !important; opacity: 1 !important; visibility: visible !important; }' +
+                  'video::-webkit-media-controls-enclosure { display: flex !important; }';
                 (document.head || document.documentElement).appendChild(style);
               }
-              best.style.setProperty('position', 'fixed', 'important');
-              best.style.setProperty('inset', '0', 'important');
-              best.style.setProperty('top', '0', 'important');
-              best.style.setProperty('left', '0', 'important');
-              best.style.setProperty('width', '100vw', 'important');
-              best.style.setProperty('height', '100vh', 'important');
-              best.style.setProperty('max-width', 'none', 'important');
-              best.style.setProperty('max-height', 'none', 'important');
-              best.style.setProperty('object-fit', 'contain', 'important');
-              best.style.setProperty('background', '#000', 'important');
-              best.style.setProperty('z-index', '2147483647', 'important');
-              best.style.setProperty('transform', 'none', 'important');
-              best.controls = false;
-              best.playsInline = true;
-              if ($safeStart > 0.5 && Math.abs((best.currentTime || 0) - $safeStart) > 2) {
-                try { best.currentTime = $safeStart; } catch (_) {}
+              var initialLive = $liveFlag;
+              function isLiveVideo(v) {
+                if (initialLive) return true;
+                try { if (v.duration === Infinity) return true; } catch (_) {}
+                try {
+                  var p = v.closest ? v.closest('.html5-video-player') : null;
+                  if (p && p.querySelector && p.querySelector('.ytp-live')) return true;
+                } catch (_) {}
+                return false;
               }
-              try {
-                var p = best.play();
-                if (p && typeof p.catch === 'function') p.catch(function() {});
-              } catch (_) {}
+              function findBest() {
+                var videos = document.querySelectorAll('video');
+                var best = null;
+                var bestScore = -1;
+                for (var i = 0; i < videos.length; i++) {
+                  var v = videos[i];
+                  if (!v) continue;
+                  var r = v.getBoundingClientRect();
+                  var score = Math.max(1, r.width) * Math.max(1, r.height);
+                  if (r.width <= 0 || r.height <= 0) score -= 1e12;
+                  if (v.readyState >= 2) score += 1e9;
+                  if (!v.paused && !v.ended) score += 1e10;
+                  if (score > bestScore) {
+                    bestScore = score;
+                    best = v;
+                  }
+                }
+                return best;
+              }
+              function apply() {
+                var best = findBest();
+                if (!best) return false;
+                var videos = document.querySelectorAll('video');
+                for (var j = 0; j < videos.length; j++) {
+                  if (videos[j] !== best) {
+                    try {
+                      videos[j].pause();
+                      videos[j].preload = 'none';
+                    } catch (_) {}
+                  }
+                }
+                var live = isLiveVideo(best);
+                var s = best.style;
+                s.setProperty('position', 'fixed', 'important');
+                s.setProperty('inset', '0', 'important');
+                s.setProperty('top', '0', 'important');
+                s.setProperty('left', '0', 'important');
+                s.setProperty('right', '0', 'important');
+                s.setProperty('bottom', '0', 'important');
+                s.setProperty('width', '100vw', 'important');
+                s.setProperty('height', '100vh', 'important');
+                s.setProperty('max-width', 'none', 'important');
+                s.setProperty('max-height', 'none', 'important');
+                s.setProperty('min-width', '0', 'important');
+                s.setProperty('min-height', '0', 'important');
+                s.setProperty('margin', '0', 'important');
+                s.setProperty('padding', '0', 'important');
+                s.setProperty('border', '0', 'important');
+                s.setProperty('object-fit', 'contain', 'important');
+                s.setProperty('background', '#000', 'important');
+                s.setProperty('z-index', '2147483647', 'important');
+                s.setProperty('transform', 'none', 'important');
+                s.setProperty('clip-path', 'none', 'important');
+                s.setProperty('opacity', '1', 'important');
+                s.setProperty('visibility', 'visible', 'important');
+                s.setProperty('display', 'block', 'important');
+                best.controls = !live;
+                best.playsInline = true;
+                if (!live && $safeStart > 0.5 && !best.__glideSeeked && best.readyState >= 1) {
+                  best.__glideSeeked = true;
+                  if (Math.abs((best.currentTime || 0) - $safeStart) > 2) {
+                    try { best.currentTime = $safeStart; } catch (_) {}
+                  }
+                }
+                try {
+                  var p = best.play();
+                  if (p && typeof p.catch === 'function') p.catch(function() {});
+                } catch (_) {}
+                return true;
+              }
+              if (window.__glideFullscreenVideoTimer) {
+                clearInterval(window.__glideFullscreenVideoTimer);
+                window.__glideFullscreenVideoTimer = null;
+              }
+              apply();
+              var tries = 0;
+              var timer = setInterval(function() {
+                tries++;
+                var found = apply();
+                if (tries >= 30 || (found && tries >= 10)) {
+                  clearInterval(timer);
+                  if (window.__glideFullscreenVideoTimer === timer) {
+                    window.__glideFullscreenVideoTimer = null;
+                  }
+                }
+              }, 500);
+              window.__glideFullscreenVideoTimer = timer;
               return 'true';
             })();
         """
