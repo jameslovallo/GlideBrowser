@@ -205,4 +205,21 @@ object UrlUtils {
             null
         }
     }
+
+    /**
+     * Returns true when [url] is a safe http/https URL referencing an HLS (.m3u8) playlist.
+     */
+    fun isM3u8Url(url: String?): Boolean {
+        if (!isSafeHttpUrl(url)) return false
+        return try {
+            val uri = URI(url!!.trim())
+            val path = uri.path?.lowercase().orEmpty()
+            val query = uri.rawQuery?.lowercase().orEmpty()
+            path.endsWith(".m3u8") ||
+                path.contains(".m3u8/") ||
+                query.contains(".m3u8")
+        } catch (_: Exception) {
+            false
+        }
+    }
 }

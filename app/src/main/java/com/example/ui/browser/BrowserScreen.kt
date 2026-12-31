@@ -302,7 +302,18 @@ fun BrowserScreen(
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     viewModel.triggerPullToRefresh()
                                 },
-                                onPlayingVideoLongPressed = viewModel::onPlayingVideoLongPressed,
+                                onPlayingVideoLongPressed = { tabId, rawJson, cookieHeader, userAgent, interceptedM3u8Urls ->
+                                    val metrics = context.resources.displayMetrics
+                                    viewModel.onPlayingVideoLongPressed(
+                                        tabId = tabId,
+                                        rawJsResult = rawJson,
+                                        cookieHeader = cookieHeader,
+                                        userAgent = userAgent,
+                                        interceptedM3u8Urls = interceptedM3u8Urls,
+                                        targetWidthPx = metrics.widthPixels,
+                                        targetHeightPx = metrics.heightPixels,
+                                    )
+                                },
                                 suspendBackgroundWebViews = isInPictureInPicture,
                                 modifier = Modifier.fillMaxSize(),
                             )

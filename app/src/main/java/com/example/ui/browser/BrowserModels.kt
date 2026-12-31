@@ -73,6 +73,9 @@ data class DockedVideo(
     val cookieHeader: String? = null,
     val userAgent: String? = null,
     val forceWebViewFallback: Boolean = false,
+    val isHls: Boolean = false,
+    val maxVideoWidthPx: Int = 0,
+    val maxVideoHeightPx: Int = 0,
 ) {
     /** Clamped strictly inside Android PictureInPictureParams bounds [1:2.39, 2.39:1]. */
     val safePipAspectRatio: Float

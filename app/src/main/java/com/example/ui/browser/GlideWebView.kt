@@ -14,6 +14,7 @@ import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -73,7 +74,7 @@ class GlideWebView(context: Context) : WebView(context) {
     var onScrollDelta: ((scrollY: Int, deltaY: Int) -> Unit)? = null
     var onPullProgressChanged: ((Float) -> Unit)? = null
     var onPullRefreshTriggered: (() -> Unit)? = null
-    var onPlayingVideoLongPressed: ((rawJson: String?, cookieHeader: String?, userAgent: String?) -> Unit)? = null
+    var onPlayingVideoLongPressed: ((rawJson: String?, cookieHeader: String?, userAgent: String?, interceptedM3u8Urls: List<String>) -> Unit)? = null
 
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private val longPressTimeoutMs = ViewConfiguration.getLongPressTimeout().toLong()
@@ -84,6 +85,29 @@ class GlideWebView(context: Context) : WebView(context) {
     private var currentPullProgress = 0f
     private var lastReportedScrollY = 0
     private var pendingVideoLongPress = false
+    private val detectedM3u8Urls = ArrayDeque<String>()
+
+    fun recordM3u8Url(url: String) {
+        synchronized(detectedM3u8Urls) {
+            detectedM3u8Urls.remove(url)
+            detectedM3u8Urls.addLast(url)
+            while (detectedM3u8Urls.size > 12) {
+                detectedM3u8Urls.removeFirst()
+            }
+        }
+    }
+
+    fun snapshotM3u8Urls(): List<String> {
+        synchronized(detectedM3u8Urls) {
+            return detectedM3u8Urls.toList().asReversed()
+        }
+    }
+
+    fun clearM3u8Urls() {
+        synchronized(detectedM3u8Urls) {
+            detectedM3u8Urls.clear()
+        }
+    }
 
     private val videoLongPressRunnable = Runnable {
         if (!pendingVideoLongPress || isPulling || width <= 0 || height <= 0) return@Runnable
@@ -108,7 +132,7 @@ class GlideWebView(context: Context) : WebView(context) {
                         null
                     }
                 val ua = settings.userAgentString
-                onPlayingVideoLongPressed?.invoke(raw, cookie, ua)
+                onPlayingVideoLongPressed?.invoke(raw, cookie, ua, snapshotM3u8Urls())
             }
         }
     }
@@ -218,7 +242,7 @@ fun GlideWebViewPager(
     onScrollChanged: (tabId: String, scrollY: Int, deltaY: Int) -> Unit,
     onPullProgress: (Float) -> Unit,
     onPullRefresh: () -> Unit,
-    onPlayingVideoLongPressed: (tabId: String, rawJson: String?, cookieHeader: String?, userAgent: String?) -> Unit,
+    onPlayingVideoLongPressed: (tabId: String, rawJson: String?, cookieHeader: String?, userAgent: String?, interceptedM3u8Urls: List<String>) -> Unit,
     suspendBackgroundWebViews: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
@@ -281,8 +305,8 @@ fun GlideWebViewPager(
 
             onPullProgressChanged = { progress -> latestOnPullProgress(progress) }
             onPullRefreshTriggered = { latestOnPullRefresh() }
-            this.onPlayingVideoLongPressed = { rawJson, cookieHeader, userAgent ->
-                latestOnPlayingVideoLongPressed(tabId, rawJson, cookieHeader, userAgent)
+            this.onPlayingVideoLongPressed = { rawJson, cookieHeader, userAgent, interceptedM3u8Urls ->
+                latestOnPlayingVideoLongPressed(tabId, rawJson, cookieHeader, userAgent, interceptedM3u8Urls)
             }
 
             webChromeClient =
@@ -323,8 +347,24 @@ fun GlideWebViewPager(
                         return true
                     }
 
+                    override fun shouldInterceptRequest(
+                        view: WebView?,
+                        request: WebResourceRequest?,
+                    ): WebResourceResponse? {
+                        val reqUrl = request?.url?.toString()
+                        if (reqUrl != null && UrlUtils.isM3u8Url(reqUrl)) {
+                            recordM3u8Url(reqUrl)
+                        }
+                        return null
+                    }
+
                     override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                         if (url.isNullOrBlank()) return
+                        val prevOrigin = UrlUtils.extractOrigin(lastRequestedUrls[tabId])
+                        val newOrigin = UrlUtils.extractOrigin(url)
+                        if (prevOrigin != null && newOrigin != null && prevOrigin != newOrigin) {
+                            clearM3u8Urls()
+                        }
                         latestOnPageStarted(
                             tabId,
                             url,

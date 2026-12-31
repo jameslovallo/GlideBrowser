@@ -58,6 +58,7 @@ import androidx.core.graphics.toRect
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
@@ -242,12 +243,29 @@ private fun ExoDockedVideoSurface(
                     .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
                     .build()
 
+            val metrics = context.resources.displayMetrics
+            val screenLongEdge = maxOf(metrics.widthPixels, metrics.heightPixels).coerceAtLeast(360)
+            val maxW = if (video.maxVideoWidthPx > 0) video.maxVideoWidthPx else screenLongEdge
+            val maxH = if (video.maxVideoHeightPx > 0) video.maxVideoHeightPx else screenLongEdge
+            val isHlsStream = video.isHls || UrlUtils.isM3u8Url(video.mediaUrl)
+
+            val mediaItemBuilder = MediaItem.Builder().setUri(video.mediaUrl)
+            if (isHlsStream) {
+                mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
+            }
+
             ExoPlayer.Builder(context)
                 .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
                 .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
                 .build()
                 .apply {
-                    setMediaItem(MediaItem.fromUri(video.mediaUrl))
+                    trackSelectionParameters =
+                        trackSelectionParameters
+                            .buildUpon()
+                            .setViewportSize(metrics.widthPixels, metrics.heightPixels, true)
+                            .setMaxVideoSize(maxW, maxH)
+                            .build()
+                    setMediaItem(mediaItemBuilder.build())
                     if (video.startPositionMs > 0L) {
                         seekTo(video.startPositionMs)
                     }

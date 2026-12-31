@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.FavoritesRepository
 import com.example.data.OpenTabEntity
 import com.example.data.OpenTabsRepository
+import com.example.web.HlsPlaylistSelector
 import com.example.web.SiteIconResolver
 import com.example.web.UrlUtils
 import kotlinx.coroutines.Job
@@ -714,6 +715,9 @@ class BrowserViewModel(
         rawJsResult: String?,
         cookieHeader: String?,
         userAgent: String?,
+        interceptedM3u8Urls: List<String> = emptyList(),
+        targetWidthPx: Int = 1080,
+        targetHeightPx: Int = 1920,
     ) {
         val cleaned = decodeJsJsonString(rawJsResult) ?: return
         if (cleaned == "null" || cleaned.isBlank()) return
@@ -739,14 +743,75 @@ class BrowserViewModel(
                 } else {
                     16f / 9f
                 }
+
+            val jsM3u8 = mutableListOf<String>()
+            val jsArr = json.optJSONArray("m3u8Candidates")
+            if (jsArr != null) {
+                for (i in 0 until jsArr.length()) {
+                    val c = jsArr.optString(i).trim()
+                    if (UrlUtils.isM3u8Url(c)) jsM3u8 += c
+                }
+            }
+            val allM3u8Candidates =
+                buildList {
+                    if (UrlUtils.isM3u8Url(src)) add(src)
+                    addAll(jsM3u8)
+                    addAll(interceptedM3u8Urls.filter { UrlUtils.isM3u8Url(it) })
+                }.distinct()
+
             val isBlob = json.optBoolean("isBlob", false) || src.startsWith("blob:")
             val isDirectHttp = !isBlob && UrlUtils.isSafeHttpUrl(src)
             val youtubeEmbed = UrlUtils.extractYouTubeEmbedUrl(pageUrl, startSec)
             val title = json.optString("title").trim().ifEmpty { UrlUtils.extractDomain(pageUrl) }
+            val videoId = "video_${UUID.randomUUID()}"
+            val cleanCookie = cookieHeader?.takeIf { it.isNotBlank() }
+            val cleanUa = userAgent?.takeIf { it.isNotBlank() }
+
+            if (allM3u8Candidates.isNotEmpty()) {
+                // Detect master .m3u8 and select the best variant for the current screen size.
+                viewModelScope.launch {
+                    val selected =
+                        HlsPlaylistSelector.resolveBestPlaybackUrl(
+                            candidates = allM3u8Candidates,
+                            targetWidthPx = targetWidthPx,
+                            targetHeightPx = targetHeightPx,
+                            refererUrl = pageUrl,
+                            cookieHeader = cleanCookie,
+                            userAgent = cleanUa,
+                        )
+                    val chosenUrl = selected?.playbackUrl
+                    val useHls = chosenUrl != null && UrlUtils.isSafeHttpUrl(chosenUrl)
+                    val video =
+                        DockedVideo(
+                            id = videoId,
+                            sourceTabId = tabId,
+                            pageUrl = pageUrl,
+                            mediaUrl = if (useHls) chosenUrl!! else if (isDirectHttp) src else "",
+                            title = title,
+                            aspectRatio = aspectRatio,
+                            startPositionMs = startMs,
+                            isBlobOrEmbed = !useHls && !isDirectHttp,
+                            youtubeEmbedUrl = youtubeEmbed,
+                            cookieHeader = cleanCookie,
+                            userAgent = cleanUa,
+                            forceWebViewFallback = !useHls && !isDirectHttp,
+                            isHls = useHls,
+                            maxVideoWidthPx = selected?.maxWidthPx ?: targetWidthPx,
+                            maxVideoHeightPx = selected?.maxHeightPx ?: targetHeightPx,
+                        )
+                    _uiState.update { state ->
+                        state.copy(
+                            dockedVideo = video,
+                            isBottomChromeVisible = true,
+                        )
+                    }
+                }
+                return
+            }
 
             val video =
                 DockedVideo(
-                    id = "video_${UUID.randomUUID()}",
+                    id = videoId,
                     sourceTabId = tabId,
                     pageUrl = pageUrl,
                     mediaUrl = if (isDirectHttp) src else "",
@@ -755,9 +820,12 @@ class BrowserViewModel(
                     startPositionMs = startMs,
                     isBlobOrEmbed = !isDirectHttp,
                     youtubeEmbedUrl = youtubeEmbed,
-                    cookieHeader = cookieHeader?.takeIf { it.isNotBlank() },
-                    userAgent = userAgent?.takeIf { it.isNotBlank() },
+                    cookieHeader = cleanCookie,
+                    userAgent = cleanUa,
                     forceWebViewFallback = !isDirectHttp,
+                    isHls = false,
+                    maxVideoWidthPx = targetWidthPx,
+                    maxVideoHeightPx = targetHeightPx,
                 )
 
             _uiState.update { state ->

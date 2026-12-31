@@ -285,6 +285,27 @@ object WebPageScripts {
               var vw = match.videoWidth || Math.round(matchRect.width) || 16;
               var vh = match.videoHeight || Math.round(matchRect.height) || 9;
               var isBlob = src.indexOf('blob:') === 0;
+              var m3u8Candidates = [];
+              function pushM3u8(u) {
+                if (!u || typeof u !== 'string') return;
+                if (u.indexOf('http://') !== 0 && u.indexOf('https://') !== 0) return;
+                if (u.toLowerCase().indexOf('.m3u8') === -1) return;
+                if (m3u8Candidates.indexOf(u) === -1) m3u8Candidates.push(u);
+              }
+              pushM3u8(src);
+              var sources = match.querySelectorAll('source[src]');
+              for (var s = 0; s < sources.length; s++) {
+                pushM3u8(sources[s].src);
+              }
+              try {
+                if (window.performance && typeof performance.getEntriesByType === 'function') {
+                  var entries = performance.getEntriesByType('resource');
+                  for (var e = entries.length - 1; e >= 0 && m3u8Candidates.length < 10; e--) {
+                    var name = entries[e] && entries[e].name;
+                    pushM3u8(name);
+                  }
+                }
+              } catch (_) {}
               try { match.pause(); } catch (_) {}
               return JSON.stringify({
                 src: src,
@@ -293,7 +314,8 @@ object WebPageScripts {
                 height: vh,
                 pageUrl: location.href || '',
                 title: document.title || '',
-                isBlob: isBlob
+                isBlob: isBlob,
+                m3u8Candidates: m3u8Candidates
               });
             })();
         """
