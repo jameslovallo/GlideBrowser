@@ -1,6 +1,7 @@
 package com.example.ui.browser
 
 import android.graphics.Bitmap
+import com.example.adblock.AdBlockUiState
 import com.example.data.FavoriteEntity
 import com.example.data.SitePermissions
 import com.example.web.UrlUtils
@@ -55,6 +56,7 @@ sealed interface ReadingModeState {
 
 sealed interface ActiveSheet {
     data object None : ActiveSheet
+    data object Settings : ActiveSheet
     data class TabActions(val tabId: String) : ActiveSheet
     data class SiteSettings(val tabId: String) : ActiveSheet
     data class NewTabUrl(
@@ -100,6 +102,7 @@ data class BrowserUiState(
     val statusMessage: String? = null,
     val dockedVideo: DockedVideo? = null,
     val sitePermissions: Map<String, SitePermissions> = emptyMap(),
+    val adBlock: AdBlockUiState = AdBlockUiState(),
 ) {
     fun permissionsForOrigin(origin: String?): SitePermissions {
         val normalized = UrlUtils.extractOrigin(origin) ?: return SitePermissions()

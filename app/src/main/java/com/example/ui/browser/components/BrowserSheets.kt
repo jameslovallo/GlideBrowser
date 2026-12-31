@@ -77,7 +77,7 @@ fun BrowserBottomSheetOverlay(
     onClearSiteData: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val isAnyOpen = activeSheet !is ActiveSheet.None
+    val isAnyOpen = activeSheet !is ActiveSheet.None && activeSheet !is ActiveSheet.Settings
     val capsuleClearanceBottom =
         GlideChromeMetrics.BottomMargin +
             GlideChromeMetrics.CapsuleHeight +

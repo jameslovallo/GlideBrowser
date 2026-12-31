@@ -90,6 +90,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
@@ -142,6 +143,7 @@ fun FloatingTabCapsuleDock(
     onCapsuleDragDelta: (deltaPx: Float, slotWidthPx: Float) -> Unit,
     onCapsuleDragStopped: () -> Unit,
     onPlusButtonClick: () -> Unit,
+    onPlusButtonLongClick: () -> Unit,
     onSubmitAddress: (String) -> Unit,
     onOpenFavorite: (FavoriteEntity) -> Unit,
     onRenameFavorite: (url: String, newTitle: String) -> Unit,
@@ -303,6 +305,7 @@ fun FloatingTabCapsuleDock(
                 isCloseMode = isUrlSheetOpen,
                 interactive = isVisible,
                 onClick = onPlusButtonClick,
+                onLongClick = onPlusButtonLongClick,
             )
         }
     }
@@ -856,12 +859,15 @@ fun SiteIconBadge(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PlusOrCloseButton(
     isCloseMode: Boolean,
     interactive: Boolean,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
 ) {
+    val haptic = LocalHapticFeedback.current
     val containerColor by animateColorAsState(
         targetValue =
             if (isCloseMode) MaterialTheme.colorScheme.secondaryContainer
@@ -885,10 +891,9 @@ private fun PlusOrCloseButton(
     val desc =
         if (isCloseMode) stringResource(R.string.action_close_sheet)
         else stringResource(R.string.action_new_tab)
+    val longClickLabel = stringResource(R.string.action_open_settings)
 
     Surface(
-        onClick = { if (interactive) onClick() },
-        enabled = interactive,
         shape = CircleShape,
         color = containerColor,
         tonalElevation = 3.dp,
@@ -896,6 +901,19 @@ private fun PlusOrCloseButton(
         modifier =
             Modifier
                 .size(GlideChromeMetrics.CapsuleHeight)
+                .clip(CircleShape)
+                .combinedClickable(
+                    enabled = interactive,
+                    role = Role.Button,
+                    onLongClickLabel = if (isCloseMode) null else longClickLabel,
+                    onLongClick = {
+                        if (!isCloseMode) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onLongClick()
+                        }
+                    },
+                    onClick = onClick,
+                )
                 .testTag(if (isCloseMode) "close_url_sheet_button" else "new_tab_plus_button"),
     ) {
         Box(contentAlignment = Alignment.Center) {

@@ -22,6 +22,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.example.adblock.AdBlocker
 import com.example.data.FavoritesRepository
 import com.example.data.GlideDatabase
 import com.example.data.OpenTabsRepository
@@ -43,6 +44,7 @@ class MainActivity : ComponentActivity() {
             favoritesRepository = FavoritesRepository(db.favoriteDao()),
             openTabsRepository = OpenTabsRepository(db.openTabDao()),
             siteSettingsStore = SiteSettingsStore(applicationContext),
+            adBlocker = AdBlocker.getInstance(applicationContext),
         )
     }
 
@@ -61,6 +63,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
         )
         handleIncomingIntent(intent)
+        AdBlocker.getInstance(applicationContext).start()
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.CREATED) {

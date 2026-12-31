@@ -10,6 +10,8 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -65,6 +67,7 @@ import com.example.ui.browser.components.DockedVideoPane
 import com.example.ui.browser.components.FloatingTabCapsuleDock
 import com.example.ui.browser.components.GlideChromeMetrics
 import com.example.ui.browser.components.ReadingModeOverlay
+import com.example.ui.browser.components.SettingsPage
 import com.example.ui.theme.GlideMotion
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -406,12 +409,39 @@ fun BrowserScreen(
                         }
                     },
                     onPlusButtonClick = viewModel::toggleUrlSheet,
+                    onPlusButtonLongClick = viewModel::openSettings,
                     onSubmitAddress = { raw -> viewModel.submitAddress(raw) },
                     onOpenFavorite = { fav -> viewModel.openFavorite(fav.url, fav.title) },
                     onRenameFavorite = viewModel::renameFavorite,
                     onRemoveFavorite = viewModel::removeFavorite,
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
+
+                // Full-screen Settings page opened by tapping and holding the new tab button.
+                AnimatedVisibility(
+                    visible = uiState.activeSheet is ActiveSheet.Settings,
+                    enter =
+                        slideInVertically(
+                            animationSpec = GlideMotion.offsetSpring(),
+                            initialOffsetY = { it },
+                        ) + fadeIn(GlideMotion.effectsSpring()),
+                    exit =
+                        slideOutVertically(
+                            animationSpec = GlideMotion.offsetSpring(),
+                            targetOffsetY = { it },
+                        ) + fadeOut(GlideMotion.effectsSpring()),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    SettingsPage(
+                        state = uiState.adBlock,
+                        onBack = viewModel::dismissSheet,
+                        onAdBlockEnabledChange = viewModel::setAdBlockEnabled,
+                        onCookieAutoAcceptChange = viewModel::setCookieAutoAccept,
+                        onAutoUpdateChange = viewModel::setAdAutoUpdate,
+                        onUpdateIntervalChange = viewModel::setAdUpdateIntervalHours,
+                        onUpdateNow = viewModel::updateAdFiltersNow,
+                    )
+                }
             }
         }
     }

@@ -71,11 +71,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.example.R
+import com.example.adblock.AdBlocker
+import com.example.adblock.CookieBannerScript
+import com.example.adblock.inferRequestType
 import com.example.data.SitePermissions
 import com.example.ui.browser.components.GlideChromeMetrics
 import com.example.ui.theme.GlideMotion
 import com.example.web.UrlUtils
 import com.example.web.WebPageScripts
+import org.json.JSONObject
+import java.io.ByteArrayInputStream
 import kotlin.math.abs
 
 private data class PendingRuntimePermission(
@@ -88,6 +93,7 @@ private data class PendingRuntimePermission(
  * smooth scroll delta reporting for auto-hiding bottom chrome, and periodic nav color sampling.
  */
 class GlideWebView(context: Context) : WebView(context) {
+    @Volatile var topPageUrl: String? = null
     var onScrollDelta: ((scrollY: Int, deltaY: Int) -> Unit)? = null
     var onPullProgressChanged: ((Float) -> Unit)? = null
     var onPullRefreshTriggered: (() -> Unit)? = null
@@ -286,6 +292,7 @@ fun GlideWebViewPager(
     val latestOnPlayingVideoLongPressed by rememberUpdatedState(onPlayingVideoLongPressed)
     val latestSitePermissions = rememberUpdatedState(sitePermissions)
     val permissionContext = LocalContext.current
+    val adBlocker = remember(permissionContext) { AdBlocker.getInstance(permissionContext) }
     val pendingRuntimePermission = remember { mutableStateOf<PendingRuntimePermission?>(null) }
     val runtimePermissionLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -481,15 +488,26 @@ fun GlideWebViewPager(
                         view: WebView?,
                         request: WebResourceRequest?,
                     ): WebResourceResponse? {
-                        val reqUrl = request?.url?.toString()
-                        if (reqUrl != null && UrlUtils.isM3u8Url(reqUrl)) {
+                        val req = request ?: return null
+                        val reqUrl = req.url?.toString() ?: return null
+                        if (UrlUtils.isM3u8Url(reqUrl)) {
                             recordM3u8Url(reqUrl)
+                        }
+                        if (!req.isForMainFrame) {
+                            val snapshot = adBlocker.currentSnapshot()
+                            if (snapshot.isActive) {
+                                val type = inferRequestType(reqUrl, req.requestHeaders)
+                                if (snapshot.shouldBlock(reqUrl, ownerWebView.topPageUrl, type)) {
+                                    return blockedResourceResponse()
+                                }
+                            }
                         }
                         return null
                     }
 
                     override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                         if (url.isNullOrBlank()) return
+                        ownerWebView.topPageUrl = url
                         val prevOrigin = UrlUtils.extractOrigin(lastRequestedUrls[tabId])
                         val newOrigin = UrlUtils.extractOrigin(url)
                         if (prevOrigin != null && newOrigin != null && prevOrigin != newOrigin) {
@@ -514,6 +532,7 @@ fun GlideWebViewPager(
                             view?.canGoForward() == true,
                         )
                         if (view != null && !url.isNullOrBlank()) {
+                            ownerWebView.topPageUrl = url
                             mainHandler.postDelayed(
                                 {
                                     if (view.url == url) {
@@ -527,6 +546,12 @@ fun GlideWebViewPager(
                         }
                     }
 
+                    override fun onPageCommitVisible(view: WebView?, url: String?) {
+                        if (view != null && !url.isNullOrBlank()) {
+                            applyAdBlockToPage(view, url, adBlocker)
+                        }
+                    }
+
                     override fun onPageFinished(view: WebView?, url: String?) {
                         if (view == null || url.isNullOrBlank()) return
                         latestOnPageFinished(
@@ -536,6 +561,7 @@ fun GlideWebViewPager(
                             view.canGoBack(),
                             view.canGoForward(),
                         )
+                        applyAdBlockToPage(view, url, adBlocker)
                         view.evaluateJavascript(WebPageScripts.EXTRACT_METADATA_AND_COLOR_JS) { raw ->
                             latestOnMetadataExtracted(tabId, url, raw)
                         }
@@ -797,6 +823,29 @@ fun GlideWebViewPager(
                 )
             }
         }
+    }
+}
+
+private fun blockedResourceResponse(): WebResourceResponse =
+    WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+
+/** Injects element-hiding CSS and, when enabled, the cookie banner auto-accept script. */
+private fun applyAdBlockToPage(view: WebView, url: String, adBlocker: AdBlocker) {
+    val snapshot = adBlocker.currentSnapshot()
+    if (!snapshot.isActive) return
+    val css = snapshot.cosmeticCss(url)
+    if (css.isNotEmpty()) {
+        val js =
+            "(function(){try{var id='glide-adblock-style';var s=document.getElementById(id);" +
+                "if(!s){var p=document.head||document.documentElement;if(!p)return;" +
+                "s=document.createElement('style');s.id=id;p.appendChild(s);}" +
+                "s.textContent=" +
+                JSONObject.quote(css) +
+                ";}catch(e){}})();"
+        view.evaluateJavascript(js, null)
+    }
+    if (snapshot.shouldAutoAcceptCookies(url)) {
+        view.evaluateJavascript(CookieBannerScript.AUTO_ACCEPT_JS, null)
     }
 }
 

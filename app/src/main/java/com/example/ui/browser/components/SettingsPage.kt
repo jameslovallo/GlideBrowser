@@ -1,0 +1,404 @@
+package com.example.ui.browser.components
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Cookie
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.adblock.AdBlockUiState
+import java.text.DateFormat
+import java.text.NumberFormat
+import java.util.Date
+
+/** Full-screen settings page opened by tapping and holding the new tab button. */
+@Composable
+internal fun SettingsPage(
+    state: AdBlockUiState,
+    onBack: () -> Unit,
+    onAdBlockEnabledChange: (Boolean) -> Unit,
+    onCookieAutoAcceptChange: (Boolean) -> Unit,
+    onAutoUpdateChange: (Boolean) -> Unit,
+    onUpdateIntervalChange: (Int) -> Unit,
+    onUpdateNow: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        modifier = modifier.fillMaxSize().testTag("settings_page"),
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.navigationBars))
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier.testTag("settings_back_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = stringResource(R.string.settings_back),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.settings_title),
+                    style =
+                        MaterialTheme.typography.titleLarge.copy(
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                SettingsSectionTitle(stringResource(R.string.settings_section_blocking))
+                SettingsCard {
+                    SettingsToggleRow(
+                        icon = Icons.Rounded.Block,
+                        title = stringResource(R.string.settings_block_ads),
+                        description = stringResource(R.string.settings_block_ads_desc),
+                        checked = state.adBlockEnabled,
+                        onCheckedChange = onAdBlockEnabledChange,
+                        testTag = "settings_adblock_toggle",
+                    )
+                    SettingsDivider()
+                    SettingsToggleRow(
+                        icon = Icons.Rounded.Cookie,
+                        title = stringResource(R.string.settings_cookie_auto_accept),
+                        description = stringResource(R.string.settings_cookie_auto_accept_desc),
+                        checked = state.cookieAutoAccept,
+                        onCheckedChange = onCookieAutoAcceptChange,
+                        testTag = "settings_cookie_toggle",
+                    )
+                }
+
+                SettingsSectionTitle(stringResource(R.string.settings_section_filter_lists))
+                FilterListsCard(
+                    state = state,
+                    onAutoUpdateChange = onAutoUpdateChange,
+                    onUpdateIntervalChange = onUpdateIntervalChange,
+                    onUpdateNow = onUpdateNow,
+                )
+
+                Text(
+                    text = stringResource(R.string.settings_sources_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                )
+                Text(
+                    text = stringResource(R.string.settings_webview_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FilterListsCard(
+    state: AdBlockUiState,
+    onAutoUpdateChange: (Boolean) -> Unit,
+    onUpdateIntervalChange: (Int) -> Unit,
+    onUpdateNow: () -> Unit,
+) {
+    val neverText = stringResource(R.string.settings_last_updated_never)
+    val lastUpdatedText =
+        remember(state.lastUpdatedMillis, neverText) {
+            if (state.lastUpdatedMillis <= 0L) {
+                neverText
+            } else {
+                DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
+                    .format(Date(state.lastUpdatedMillis))
+            }
+        }
+    val numberFormat = remember { NumberFormat.getIntegerInstance() }
+    val rulesText =
+        stringResource(
+            R.string.settings_rules_value_fmt,
+            numberFormat.format(state.networkRuleCount),
+            numberFormat.format(state.cosmeticRuleCount),
+        )
+
+    SettingsCard {
+        InfoRow(label = stringResource(R.string.settings_last_updated), value = lastUpdatedText)
+        SettingsDivider()
+        InfoRow(label = stringResource(R.string.settings_rules), value = rulesText)
+        SettingsDivider()
+
+        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)) {
+            FilledTonalButton(
+                onClick = onUpdateNow,
+                enabled = !state.isUpdating,
+                shape = CircleShape,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("settings_update_now_button"),
+            ) {
+                if (state.isUpdating) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = LocalContentColor.current,
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(text = stringResource(R.string.settings_updating))
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Download,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(text = stringResource(R.string.settings_update_now))
+                }
+            }
+            if (state.lastUpdateHadErrors) {
+                Text(
+                    text = stringResource(R.string.settings_update_failed),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp),
+                )
+            }
+        }
+
+        SettingsDivider()
+        SettingsToggleRow(
+            icon = Icons.Rounded.Schedule,
+            title = stringResource(R.string.settings_auto_update),
+            description = stringResource(R.string.settings_auto_update_desc),
+            checked = state.autoUpdateEnabled,
+            onCheckedChange = onAutoUpdateChange,
+            testTag = "settings_auto_update_toggle",
+        )
+        if (state.autoUpdateEnabled) {
+            SettingsDivider()
+            UpdateIntervalRow(
+                intervalHours = state.updateIntervalHours,
+                onUpdateIntervalChange = onUpdateIntervalChange,
+            )
+        }
+    }
+}
+
+@Composable
+private fun UpdateIntervalRow(
+    intervalHours: Int,
+    onUpdateIntervalChange: (Int) -> Unit,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    Box(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .clickable { menuOpen = true }
+                    .testTag("settings_update_interval")
+                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(R.string.settings_update_schedule),
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = stringResource(intervalLabelRes(intervalHours)),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Icon(
+                imageVector = Icons.Rounded.ArrowDropDown,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+            for (hours in listOf(6, 12, 24, 168)) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(intervalLabelRes(hours))) },
+                    onClick = {
+                        menuOpen = false
+                        onUpdateIntervalChange(hours)
+                    },
+                    modifier = Modifier.testTag("settings_interval_$hours"),
+                )
+            }
+        }
+    }
+}
+
+private fun intervalLabelRes(hours: Int): Int =
+    when (hours) {
+        6 -> R.string.settings_interval_6h
+        12 -> R.string.settings_interval_12h
+        168 -> R.string.settings_interval_168h
+        else -> R.string.settings_interval_24h
+    }
+
+@Composable
+private fun SettingsSectionTitle(title: String) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = 4.dp, top = 6.dp),
+    )
+}
+
+@Composable
+private fun SettingsCard(content: @Composable () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(vertical = 2.dp)) { content() }
+    }
+}
+
+@Composable
+private fun SettingsDivider() {
+    HorizontalDivider(
+        modifier = Modifier.padding(horizontal = 16.dp),
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+    )
+}
+
+@Composable
+private fun SettingsToggleRow(
+    icon: ImageVector,
+    title: String,
+    description: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    testTag: String,
+) {
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .toggleable(
+                    value = checked,
+                    role = Role.Switch,
+                    onValueChange = onCheckedChange,
+                )
+                .testTag(testTag)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(modifier = Modifier.size(32.dp), contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(checked = checked, onCheckedChange = null)
+    }
+}
+
+@Composable
+private fun InfoRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}

@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.adblock.AdBlocker
 import com.example.data.FavoritesRepository
 import com.example.data.OpenTabEntity
 import com.example.data.OpenTabsRepository
@@ -36,6 +37,7 @@ class BrowserViewModel(
     private val favoritesRepository: FavoritesRepository,
     private val openTabsRepository: OpenTabsRepository,
     private val siteSettingsStore: SiteSettingsStore,
+    private val adBlocker: AdBlocker,
     private val iconResolver: SiteIconResolver = SiteIconResolver(),
 ) : ViewModel() {
 
@@ -110,6 +112,12 @@ class BrowserViewModel(
                         isBottomChromeVisible = true,
                     )
                 }
+            }
+        }
+
+        viewModelScope.launch {
+            adBlocker.state.collect { adState ->
+                _uiState.update { it.copy(adBlock = adState) }
             }
         }
 
@@ -284,6 +292,32 @@ class BrowserViewModel(
 
     fun dismissSheet() {
         _uiState.update { it.copy(activeSheet = ActiveSheet.None) }
+    }
+
+    fun openSettings() {
+        _uiState.update {
+            it.copy(activeSheet = ActiveSheet.Settings, isBottomChromeVisible = true)
+        }
+    }
+
+    fun setAdBlockEnabled(enabled: Boolean) {
+        adBlocker.setAdBlockEnabled(enabled)
+    }
+
+    fun setCookieAutoAccept(enabled: Boolean) {
+        adBlocker.setCookieAutoAccept(enabled)
+    }
+
+    fun setAdAutoUpdate(enabled: Boolean) {
+        adBlocker.setAutoUpdateEnabled(enabled)
+    }
+
+    fun setAdUpdateIntervalHours(hours: Int) {
+        adBlocker.setUpdateIntervalHours(hours)
+    }
+
+    fun updateAdFiltersNow() {
+        adBlocker.updateNow()
     }
 
     fun handleIncomingUrl(rawUrl: String) {
@@ -959,10 +993,16 @@ class BrowserViewModel(
         private val favoritesRepository: FavoritesRepository,
         private val openTabsRepository: OpenTabsRepository,
         private val siteSettingsStore: SiteSettingsStore,
+        private val adBlocker: AdBlocker,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return BrowserViewModel(favoritesRepository, openTabsRepository, siteSettingsStore) as T
+            return BrowserViewModel(
+                favoritesRepository,
+                openTabsRepository,
+                siteSettingsStore,
+                adBlocker,
+            ) as T
         }
     }
 }

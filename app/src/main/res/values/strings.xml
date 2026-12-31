@@ -19,6 +19,7 @@
     <string name="action_remove">Remove</string>
     <string name="action_save">Save</string>
     <string name="action_cancel">Cancel</string>
+    <string name="action_open_settings">Open settings</string>
     <string name="rename_favorite_title">Rename favorite</string>
     <string name="rename_favorite_label">Name</string>
     <string name="url_bar_placeholder">Search or enter address</string>
@@ -60,4 +61,28 @@
     <string name="site_settings_permission_microphone">Microphone</string>
     <string name="site_settings_permission_clipboard">Clipboard</string>
     <string name="site_settings_site_data_cleared">Site data cleared</string>
+    <string name="settings_title">Settings</string>
+    <string name="settings_back">Back</string>
+    <string name="settings_section_blocking">Ad blocking</string>
+    <string name="settings_block_ads">Block ads</string>
+    <string name="settings_block_ads_desc">Blocks ad and tracker requests with uBlock Origin filter lists.</string>
+    <string name="settings_cookie_auto_accept">Accept cookie banners</string>
+    <string name="settings_cookie_auto_accept_desc">Finds cookie and consent banners and accepts them for you.</string>
+    <string name="settings_section_filter_lists">Filter lists</string>
+    <string name="settings_last_updated">Last updated</string>
+    <string name="settings_last_updated_never">Never</string>
+    <string name="settings_rules">Rules loaded</string>
+    <string name="settings_rules_value_fmt">%1$s network, %2$s hiding</string>
+    <string name="settings_update_now">Update now</string>
+    <string name="settings_updating">Updating…</string>
+    <string name="settings_update_failed">Some lists could not update. Glide keeps using the last working rules.</string>
+    <string name="settings_auto_update">Automatic updates</string>
+    <string name="settings_auto_update_desc">Downloads the latest filter lists on a schedule.</string>
+    <string name="settings_update_schedule">Update schedule</string>
+    <string name="settings_interval_6h">Every 6 hours</string>
+    <string name="settings_interval_12h">Every 12 hours</string>
+    <string name="settings_interval_24h">Every day</string>
+    <string name="settings_interval_168h">Every week</string>
+    <string name="settings_sources_note">Filter lists come from the official uBlock Origin filter repository and the lists uBlock Origin uses by default: EasyList, EasyPrivacy, and Peter Lowe\'s list.</string>
+    <string name="settings_webview_note">Android WebView cannot load browser extensions, so Glide applies these filter lists inside the browser.</string>
 </resources>
