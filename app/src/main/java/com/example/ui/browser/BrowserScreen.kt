@@ -5,7 +5,6 @@ import android.content.Intent
 import android.graphics.Rect
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -15,6 +14,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -49,7 +49,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
@@ -68,8 +67,6 @@ import com.example.ui.browser.components.GlideChromeMetrics
 import com.example.ui.browser.components.ReadingModeOverlay
 import com.example.ui.theme.GlideMotion
 import kotlinx.coroutines.launch
-import kotlin.math.ceil
-import kotlin.math.floor
 import kotlin.math.roundToInt
 
 @Composable
@@ -132,32 +129,10 @@ fun BrowserScreen(
 
     val surfaceColor = MaterialTheme.colorScheme.surface
 
-    // Blend status bar color seamlessly with the docked video or active page header — no separator line.
-    val targetStatusColor =
-        when {
-            dockedVideo != null -> Color.Black
-            uiState.readingMode !is ReadingModeState.Hidden -> surfaceColor
-            tabs.isEmpty() -> surfaceColor
-            else -> {
-                val floorIdx = floor(pagerProgress).toInt().coerceIn(0, tabs.lastIndex)
-                val ceilIdx = ceil(pagerProgress).toInt().coerceIn(0, tabs.lastIndex)
-                val fraction = (pagerProgress - floorIdx).coerceIn(0f, 1f)
-                val startColor = tabs[floorIdx].navColorArgb?.let { Color(it) } ?: surfaceColor
-                val endColor = tabs[ceilIdx].navColorArgb?.let { Color(it) } ?: surfaceColor
-                lerp(startColor, endColor, fraction)
-            }
-        }
-
-    val animatedStatusColor by animateColorAsState(
-        targetValue = targetStatusColor,
-        animationSpec = GlideMotion.effectsSpring(),
-        label = "statusBarBackground",
-    )
-
     SideEffect {
         val window = (view.context as? Activity)?.window ?: return@SideEffect
         val controller = WindowCompat.getInsetsController(window, view)
-        controller.isAppearanceLightStatusBars = animatedStatusColor.luminance() > 0.5f
+        controller.isAppearanceLightStatusBars = surfaceColor.luminance() > 0.5f
     }
 
     // Back navigation order: close sheet -> exit reading mode -> WebView history back.
@@ -204,13 +179,12 @@ fun BrowserScreen(
                 .background(if (isInPictureInPicture && dockedVideo != null) Color.Black else surfaceColor)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Seamless status bar backdrop matching the docked video or page fixed navigation.
+            // Keep content clear of the system status bar without a dynamic color backdrop.
             if (!isInPictureInPicture) {
-                Box(
+                Spacer(
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .background(animatedStatusColor)
                             .windowInsetsPadding(WindowInsets.statusBars)
                 )
             }

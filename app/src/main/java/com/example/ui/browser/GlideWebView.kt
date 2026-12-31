@@ -293,14 +293,6 @@ fun GlideWebViewPager(
 
             onScrollDelta = { scrollY, deltaY ->
                 latestOnScrollChanged(tabId, scrollY, deltaY)
-                val now = System.currentTimeMillis()
-                val last = lastColorSampleTime[tabId] ?: 0L
-                if (now - last > 180L) {
-                    lastColorSampleTime[tabId] = now
-                    evaluateJavascript(WebPageScripts.EXTRACT_NAV_COLOR_JS) { raw ->
-                        latestOnNavColorExtracted(tabId, raw)
-                    }
-                }
             }
 
             onPullProgressChanged = { progress -> latestOnPullProgress(progress) }
@@ -412,15 +404,22 @@ fun GlideWebViewPager(
                         mainHandler.postDelayed(
                             {
                                 if (view.url == url) {
-                                    view.evaluateJavascript(WebPageScripts.EXTRACT_NAV_COLOR_JS) { raw ->
-                                        latestOnNavColorExtracted(tabId, raw)
-                                    }
                                     view.evaluateJavascript(WebPageScripts.DETECT_FIXED_HEIGHT_JS) { raw ->
                                         latestOnFixedHeightDetected(tabId, raw)
                                     }
                                 }
                             },
                             650L,
+                        )
+                        mainHandler.postDelayed(
+                            {
+                                if (view.url == url) {
+                                    view.evaluateJavascript(WebPageScripts.DETECT_FIXED_HEIGHT_JS) { raw ->
+                                        latestOnFixedHeightDetected(tabId, raw)
+                                    }
+                                }
+                            },
+                            1600L,
                         )
                     }
 

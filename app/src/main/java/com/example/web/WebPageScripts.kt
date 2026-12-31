@@ -13,6 +13,7 @@ object WebPageScripts {
             var body = document.body;
             if (vh < 200 || vw < 100 || !docEl || !body || body.children.length === 0) return false;
 
+            // 1. Locked viewport root (e.g. 100vh/100dvh app shells with overflow-y hidden/clip).
             var htmlCs = window.getComputedStyle(docEl);
             var bodyCs = window.getComputedStyle(body);
             var htmlOv = (htmlCs && htmlCs.overflowY) || 'visible';
@@ -23,43 +24,147 @@ object WebPageScripts {
               return true;
             }
 
-            var docScrollH = Math.max(docEl.scrollHeight || 0, body.scrollHeight || 0);
-            if (docScrollH > vh + 8) {
-              return false;
+            function isVisible(cs) {
+              if (!cs || cs.display === 'none' || cs.visibility === 'hidden') return false;
+              var op = parseFloat(cs.opacity);
+              return isNaN(op) || op >= 0.1;
             }
 
-            var candidates = body.querySelectorAll('header, footer, nav, [role="navigation"], [role="tablist"], div, section, main, aside');
-            var limit = Math.min(candidates.length, 160);
-            for (var c = 0; c < limit; c++) {
-              var el = candidates[c];
-              var cs = window.getComputedStyle(el);
-              if (!cs || cs.display === 'none' || cs.visibility === 'hidden') continue;
-              var opacity = parseFloat(cs.opacity);
-              if (!isNaN(opacity) && opacity < 0.1) continue;
+            function isBottomNavElement(el, cs) {
+              if (!el || !el.getBoundingClientRect) return false;
+              if (!isVisible(cs)) return false;
               var pos = cs.position;
+              if (pos !== 'fixed' && pos !== 'sticky') return false;
+
               var rect = el.getBoundingClientRect();
               if (
-                (pos === 'fixed' || pos === 'sticky') &&
-                rect.height >= 36 &&
-                rect.height <= 160 &&
-                rect.width >= vw * 0.6 &&
-                rect.bottom >= vh - 8 &&
-                rect.top < vh - 4
+                rect.height < 34 ||
+                rect.height > 140 ||
+                rect.width < vw * 0.6 ||
+                rect.bottom < vh - 20 ||
+                rect.top < vh - 190 ||
+                rect.top >= vh - 8
+              ) {
+                return false;
+              }
+
+              var role = (el.getAttribute && (el.getAttribute('role') || '').toLowerCase()) || '';
+              if (role === 'dialog' || role === 'alertdialog') return false;
+
+              var tag = (el.tagName || '').toLowerCase();
+              var meta = (
+                (el.id || '') + ' ' +
+                (typeof el.className === 'string' ? el.className : '') + ' ' +
+                (el.getAttribute && el.getAttribute('aria-label') || '')
+              ).toLowerCase();
+
+              // Ignore tall cookie/consent popups containing paragraph copy.
+              if (meta.indexOf('cookie') !== -1 || meta.indexOf('consent') !== -1 || meta.indexOf('gdpr') !== -1) {
+                return false;
+              }
+              var pEl = el.querySelector && el.querySelector('p');
+              if (pEl && (pEl.innerText || '').trim().length > 120) {
+                return false;
+              }
+
+              // Strong semantic signals for bottom navigation bars.
+              if (
+                tag === 'nav' ||
+                role === 'navigation' ||
+                role === 'tablist' ||
+                role === 'menubar' ||
+                role === 'toolbar'
               ) {
                 return true;
               }
               if (
-                rect.height >= vh * 0.85 &&
-                rect.width >= vw * 0.85 &&
-                rect.bottom >= vh - 8 &&
-                rect.top <= 16
+                /(^|[^a-z])(nav|navbar|tabbar|bottom-?nav|bottom-?bar|bottom-?tabs|app-?bar|dock|toolbar|menubar|pivot-?bar)([^a-z]|$)/i.test(meta)
               ) {
-                var ovY = cs.overflowY;
-                if ((ovY === 'auto' || ovY === 'scroll') && el.scrollHeight > el.clientHeight + 8) {
-                  return true;
+                return true;
+              }
+
+              // Fallback: fixed/sticky bottom bar holding multiple interactive navigation controls.
+              var controls = el.querySelectorAll
+                ? el.querySelectorAll('a, button, [role="tab"], [role="button"], [role="link"]')
+                : [];
+              if (controls.length >= 2) {
+                return true;
+              }
+              return false;
+            }
+
+            // 2. Hit-test along the bottom strip (O(1) even on massive SPAs with thousands of nodes).
+            var samplePoints = [
+              [Math.round(vw * 0.5), Math.max(1, vh - 16)],
+              [Math.round(vw * 0.2), Math.max(1, vh - 16)],
+              [Math.round(vw * 0.8), Math.max(1, vh - 16)],
+              [Math.round(vw * 0.5), Math.max(1, vh - 40)]
+            ];
+            var seen = [];
+            for (var p = 0; p < samplePoints.length; p++) {
+              var stack = document.elementsFromPoint
+                ? document.elementsFromPoint(samplePoints[p][0], samplePoints[p][1])
+                : [document.elementFromPoint(samplePoints[p][0], samplePoints[p][1])];
+              for (var s = 0; s < stack.length && s < 12; s++) {
+                var cur = stack[s];
+                var depth = 0;
+                while (cur && cur !== body && cur !== docEl && depth < 14) {
+                  if (seen.indexOf(cur) === -1) {
+                    seen.push(cur);
+                    var cs = window.getComputedStyle(cur);
+                    if (isBottomNavElement(cur, cs)) {
+                      return true;
+                    }
+                  }
+                  cur = cur.parentElement;
+                  depth++;
                 }
-                if ((pos === 'fixed' || pos === 'absolute') && (ovY === 'hidden' || ovY === 'clip')) {
-                  return true;
+              }
+            }
+
+            // 3. Semantic query backup for fixed bottom nav bars that may sit slightly transparent or inset.
+            var semanticEls = body.querySelectorAll(
+              'nav, footer, [role="navigation"], [role="tablist"], [role="menubar"], [role="toolbar"]'
+            );
+            var semLimit = Math.min(semanticEls.length, 40);
+            for (var k = 0; k < semLimit; k++) {
+              var sel = semanticEls[k];
+              if (seen.indexOf(sel) !== -1) continue;
+              if (isBottomNavElement(sel, window.getComputedStyle(sel))) {
+                return true;
+              }
+            }
+
+            // 4. Non-scrolling document with a full-viewport inner scrolling shell.
+            var docScrollH = Math.max(docEl.scrollHeight || 0, body.scrollHeight || 0);
+            if (docScrollH <= vh + 8) {
+              var centerStack = document.elementsFromPoint
+                ? document.elementsFromPoint(Math.round(vw * 0.5), Math.round(vh * 0.5))
+                : [document.elementFromPoint(Math.round(vw * 0.5), Math.round(vh * 0.5))];
+              for (var c = 0; c < centerStack.length && c < 12; c++) {
+                var node = centerStack[c];
+                var d = 0;
+                while (node && node !== body && node !== docEl && d < 12) {
+                  var ncs = window.getComputedStyle(node);
+                  if (isVisible(ncs)) {
+                    var nrect = node.getBoundingClientRect();
+                    if (
+                      nrect.height >= vh * 0.85 &&
+                      nrect.width >= vw * 0.85 &&
+                      nrect.bottom >= vh - 8 &&
+                      nrect.top <= 16
+                    ) {
+                      var novY = ncs.overflowY;
+                      if ((novY === 'auto' || novY === 'scroll') && node.scrollHeight > node.clientHeight + 8) {
+                        return true;
+                      }
+                      if ((ncs.position === 'fixed' || ncs.position === 'absolute') && (novY === 'hidden' || novY === 'clip')) {
+                        return true;
+                      }
+                    }
+                  }
+                  node = node.parentElement;
+                  d++;
                 }
               }
             }
