@@ -816,8 +816,9 @@ fun SiteIconBadge(
     size: Dp = 20.dp,
     fallbackIconSize: Dp = size,
     modifier: Modifier = Modifier,
+    contentDescription: String? = null,
 ) {
-    val iconDesc = stringResource(R.string.tab_icon_content_desc)
+    val iconDesc = contentDescription ?: stringResource(R.string.tab_icon_content_desc)
     val imageBitmap = remember(bitmap) { bitmap?.asImageBitmap() }
 
     Box(

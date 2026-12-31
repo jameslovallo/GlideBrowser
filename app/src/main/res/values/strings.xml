@@ -47,4 +47,17 @@
     <string name="action_close_video">Close video</string>
     <string name="cast_unavailable">Cast settings are unavailable on this device.</string>
     <string name="video_player_desc">Playing video</string>
+    <string name="site_settings_title">Site settings</string>
+    <string name="site_settings_back">Back to tab options</string>
+    <string name="site_settings_section_storage">Storage</string>
+    <string name="site_settings_clear_storage">Clear cache and cookies</string>
+    <string name="site_settings_clear_storage_desc">Removes this site\'s cookies and local data, and clears cached files.</string>
+    <string name="site_settings_clear_action">Clear</string>
+    <string name="site_settings_section_permissions">Permissions</string>
+    <string name="site_settings_permission_notifications">Notifications</string>
+    <string name="site_settings_permission_location">Location</string>
+    <string name="site_settings_permission_camera">Camera</string>
+    <string name="site_settings_permission_microphone">Microphone</string>
+    <string name="site_settings_permission_clipboard">Clipboard</string>
+    <string name="site_settings_site_data_cleared">Site data cleared</string>
 </resources>

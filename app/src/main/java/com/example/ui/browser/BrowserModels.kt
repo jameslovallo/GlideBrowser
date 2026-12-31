@@ -2,6 +2,8 @@ package com.example.ui.browser
 
 import android.graphics.Bitmap
 import com.example.data.FavoriteEntity
+import com.example.data.SitePermissions
+import com.example.web.UrlUtils
 
 data class BrowserTab(
     val id: String,
@@ -54,6 +56,7 @@ sealed interface ReadingModeState {
 sealed interface ActiveSheet {
     data object None : ActiveSheet
     data class TabActions(val tabId: String) : ActiveSheet
+    data class SiteSettings(val tabId: String) : ActiveSheet
     data class NewTabUrl(
         val replaceTabId: String? = null,
         val initialText: String = "",
@@ -96,7 +99,13 @@ data class BrowserUiState(
     val isRefreshing: Boolean = false,
     val statusMessage: String? = null,
     val dockedVideo: DockedVideo? = null,
+    val sitePermissions: Map<String, SitePermissions> = emptyMap(),
 ) {
+    fun permissionsForOrigin(origin: String?): SitePermissions {
+        val normalized = UrlUtils.extractOrigin(origin) ?: return SitePermissions()
+        return sitePermissions[normalized] ?: SitePermissions()
+    }
+
     val activeTab: BrowserTab?
         get() = tabs.firstOrNull { it.id == activeTabId } ?: tabs.firstOrNull()
 

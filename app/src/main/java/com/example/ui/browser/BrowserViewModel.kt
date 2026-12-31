@@ -7,6 +7,8 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.FavoritesRepository
 import com.example.data.OpenTabEntity
 import com.example.data.OpenTabsRepository
+import com.example.data.SitePermission
+import com.example.data.SiteSettingsStore
 import com.example.web.HlsPlaylistSelector
 import com.example.web.SiteIconResolver
 import com.example.web.UrlUtils
@@ -27,15 +29,18 @@ sealed interface WebCommand {
     data class Reload(val tabId: String) : WebCommand
     data class ExtractArticle(val tabId: String) : WebCommand
     data class DestroyTab(val tabId: String) : WebCommand
+    data class ClearSiteData(val tabId: String, val origin: String) : WebCommand
 }
 
 class BrowserViewModel(
     private val favoritesRepository: FavoritesRepository,
     private val openTabsRepository: OpenTabsRepository,
+    private val siteSettingsStore: SiteSettingsStore,
     private val iconResolver: SiteIconResolver = SiteIconResolver(),
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(BrowserUiState())
+    private val _uiState =
+        MutableStateFlow(BrowserUiState(sitePermissions = siteSettingsStore.load()))
     val uiState: StateFlow<BrowserUiState> = _uiState.asStateFlow()
 
     private val _commands = MutableStateFlow<List<WebCommand>>(emptyList())
@@ -234,6 +239,35 @@ class BrowserViewModel(
             )
         }
         schedulePersistTabs()
+    }
+
+    fun openSiteSettings(tabId: String) {
+        val tab = _uiState.value.tabs.firstOrNull { it.id == tabId } ?: return
+        if (tab.isNewTab || UrlUtils.extractOrigin(tab.url) == null) return
+        _uiState.update { state ->
+            state.copy(
+                activeTabId = tabId,
+                activeSheet = ActiveSheet.SiteSettings(tabId),
+                isBottomChromeVisible = true,
+            )
+        }
+    }
+
+    fun setSitePermission(origin: String?, permission: SitePermission, allowed: Boolean) {
+        val normalized = UrlUtils.extractOrigin(origin) ?: return
+        val current = _uiState.value.permissionsForOrigin(normalized)
+        val updated = current.withPermission(permission, allowed)
+        _uiState.update { state ->
+            state.copy(sitePermissions = state.sitePermissions + (normalized to updated))
+        }
+        siteSettingsStore.save(normalized, updated)
+    }
+
+    fun clearSiteData(tabId: String) {
+        val tab = _uiState.value.tabs.firstOrNull { it.id == tabId } ?: return
+        val origin = UrlUtils.extractOrigin(tab.url) ?: return
+        enqueueCommand(WebCommand.ClearSiteData(tabId, origin))
+        _uiState.update { it.copy(statusMessage = "SITE_DATA_CLEARED") }
     }
 
     fun toggleUrlSheet() {
@@ -924,10 +958,11 @@ class BrowserViewModel(
     class Factory(
         private val favoritesRepository: FavoritesRepository,
         private val openTabsRepository: OpenTabsRepository,
+        private val siteSettingsStore: SiteSettingsStore,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return BrowserViewModel(favoritesRepository, openTabsRepository) as T
+            return BrowserViewModel(favoritesRepository, openTabsRepository, siteSettingsStore) as T
         }
     }
 }

@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -46,6 +47,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.SitePermission
+import com.example.data.SitePermissions
 import com.example.ui.browser.ActiveSheet
 import com.example.ui.browser.BrowserTab
 import com.example.ui.theme.GlideMotion
@@ -60,6 +63,7 @@ fun BrowserBottomSheetOverlay(
     activeSheet: ActiveSheet,
     tabs: List<BrowserTab>,
     favoriteUrls: Set<String>,
+    sitePermissions: Map<String, SitePermissions>,
     onDismiss: () -> Unit,
     onBack: (String) -> Unit,
     onForward: (String) -> Unit,
@@ -67,6 +71,10 @@ fun BrowserBottomSheetOverlay(
     onShare: (BrowserTab) -> Unit,
     onOpenReadingMode: (String) -> Unit,
     onCloseTab: (String) -> Unit,
+    onOpenSiteSettings: (String) -> Unit,
+    onBackToTabActions: (String) -> Unit,
+    onSetSitePermission: (String, SitePermission, Boolean) -> Unit,
+    onClearSiteData: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val isAnyOpen = activeSheet !is ActiveSheet.None
@@ -75,7 +83,9 @@ fun BrowserBottomSheetOverlay(
             GlideChromeMetrics.CapsuleHeight +
             GlideChromeMetrics.SheetClearanceAboveCapsule
 
-    Box(modifier = modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val maxSheetHeight = maxHeight * 0.84f
+
         // Animated scrim: tapping closes whichever modal is open cleanly.
         AnimatedVisibility(
             visible = isAnyOpen,
@@ -140,7 +150,11 @@ fun BrowserBottomSheetOverlay(
                                 ),
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
-                        TabActionsHeader(tab = actionsTab)
+                        TabActionsHeader(
+                            tab = actionsTab,
+                            onSiteClick = { onOpenSiteSettings(actionsTab.id) },
+                            siteClickEnabled = !actionsTab.isNewTab,
+                        )
 
                         // Flat icon button toolbar: Back, Forward, Favorite, Reading Mode, Share, Close Tab.
                         val isSaved = favoriteUrls.contains(actionsTab.url)
@@ -203,13 +217,55 @@ fun BrowserBottomSheetOverlay(
                 }
             }
         }
+
+        // Site settings sheet opened by tapping the site icon in the tab actions header.
+        val settingsTab =
+            (activeSheet as? ActiveSheet.SiteSettings)?.let { sheet ->
+                tabs.firstOrNull { it.id == sheet.tabId }
+            }
+        AnimatedVisibility(
+            visible = settingsTab != null,
+            enter =
+                slideInVertically(
+                    animationSpec = GlideMotion.offsetSpring(),
+                    initialOffsetY = { it },
+                ) + fadeIn(GlideMotion.effectsSpring()),
+            exit =
+                slideOutVertically(
+                    animationSpec = GlideMotion.offsetSpring(),
+                    targetOffsetY = { it },
+                ) + fadeOut(GlideMotion.effectsSpring()),
+            modifier = Modifier.align(Alignment.BottomCenter),
+        ) {
+            if (settingsTab != null) {
+                val origin = UrlUtils.extractOrigin(settingsTab.url)
+                if (origin != null) {
+                    SiteSettingsSheet(
+                        tab = settingsTab,
+                        origin = origin,
+                        permissions = sitePermissions[origin] ?: SitePermissions(),
+                        maxHeight = maxSheetHeight,
+                        onBackToTabActions = { onBackToTabActions(settingsTab.id) },
+                        onPermissionChanged = { permission, allowed ->
+                            onSetSitePermission(origin, permission, allowed)
+                        },
+                        onClearSiteData = { onClearSiteData(settingsTab.id) },
+                    )
+                }
+            }
+        }
     }
 }
 
 @Composable
-private fun TabActionsHeader(tab: BrowserTab) {
+private fun TabActionsHeader(
+    tab: BrowserTab,
+    onSiteClick: () -> Unit,
+    siteClickEnabled: Boolean,
+) {
     val domain = UrlUtils.extractDomain(tab.url)
     val title = tab.title.ifBlank { domain }
+    val siteSettingsLabel = stringResource(R.string.site_settings_title)
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -217,15 +273,21 @@ private fun TabActionsHeader(tab: BrowserTab) {
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Surface(
+            onClick = onSiteClick,
+            enabled = siteClickEnabled,
             shape = CircleShape,
             color = MaterialTheme.colorScheme.surfaceContainerHighest,
-            modifier = Modifier.size(40.dp),
+            modifier =
+                Modifier
+                    .size(40.dp)
+                    .testTag("site_settings_button"),
         ) {
             SiteIconBadge(
                 bitmap = tab.iconBitmap,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 size = 40.dp,
                 fallbackIconSize = 22.dp,
+                contentDescription = siteSettingsLabel,
             )
         }
 

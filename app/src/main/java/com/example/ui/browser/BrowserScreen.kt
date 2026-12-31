@@ -152,12 +152,14 @@ fun BrowserScreen(
     val blockedSchemeText = stringResource(R.string.error_blocked_scheme)
     val castUnavailableText = stringResource(R.string.cast_unavailable)
     val shareChooserTitle = stringResource(R.string.share_chooser_title)
+    val siteDataClearedText = stringResource(R.string.site_settings_site_data_cleared)
 
     LaunchedEffect(uiState.statusMessage) {
         val message =
             when (uiState.statusMessage) {
                 "BLOCKED_SCHEME" -> blockedSchemeText
                 "CAST_UNAVAILABLE" -> castUnavailableText
+                "SITE_DATA_CLEARED" -> siteDataClearedText
                 else -> null
             }
         if (message != null) {
@@ -270,6 +272,7 @@ fun BrowserScreen(
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     viewModel.triggerPullToRefresh()
                                 },
+                                sitePermissions = uiState.sitePermissions,
                                 onPlayingVideoLongPressed = { tabId, rawJson, cookieHeader, userAgent, interceptedM3u8Urls ->
                                     val metrics = context.resources.displayMetrics
                                     viewModel.onPlayingVideoLongPressed(
@@ -315,6 +318,7 @@ fun BrowserScreen(
                 activeSheet = uiState.activeSheet,
                 tabs = tabs,
                 favoriteUrls = uiState.favoriteUrls,
+                sitePermissions = uiState.sitePermissions,
                 onDismiss = viewModel::dismissSheet,
                 onBack = viewModel::goBack,
                 onForward = viewModel::goForward,
@@ -331,6 +335,10 @@ fun BrowserScreen(
                 },
                 onOpenReadingMode = viewModel::requestReadingMode,
                 onCloseTab = viewModel::closeTab,
+                onOpenSiteSettings = viewModel::openSiteSettings,
+                onBackToTabActions = viewModel::openTabActions,
+                onSetSitePermission = viewModel::setSitePermission,
+                onClearSiteData = viewModel::clearSiteData,
             )
 
             // Snackbar positioned cleanly above the floating capsule dock.

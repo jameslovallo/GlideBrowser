@@ -1,9 +1,12 @@
 package com.example.ui.browser
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.view.MotionEvent
@@ -11,14 +14,19 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.GeolocationPermissions
+import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -49,22 +57,31 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
 import com.example.R
+import com.example.data.SitePermissions
 import com.example.ui.browser.components.GlideChromeMetrics
 import com.example.ui.theme.GlideMotion
 import com.example.web.UrlUtils
 import com.example.web.WebPageScripts
 import kotlin.math.abs
+
+private data class PendingRuntimePermission(
+    val isGranted: () -> Boolean,
+    val onResult: (Boolean) -> Unit,
+)
 
 /**
  * Custom WebView supporting pull-to-refresh strictly when scrolled to the very top,
@@ -243,6 +260,7 @@ fun GlideWebViewPager(
     onPullProgress: (Float) -> Unit,
     onPullRefresh: () -> Unit,
     onPlayingVideoLongPressed: (tabId: String, rawJson: String?, cookieHeader: String?, userAgent: String?, interceptedM3u8Urls: List<String>) -> Unit,
+    sitePermissions: Map<String, SitePermissions> = emptyMap(),
     suspendBackgroundWebViews: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
@@ -266,9 +284,41 @@ fun GlideWebViewPager(
     val latestOnPullProgress by rememberUpdatedState(onPullProgress)
     val latestOnPullRefresh by rememberUpdatedState(onPullRefresh)
     val latestOnPlayingVideoLongPressed by rememberUpdatedState(onPlayingVideoLongPressed)
+    val latestSitePermissions = rememberUpdatedState(sitePermissions)
+    val permissionContext = LocalContext.current
+    val pendingRuntimePermission = remember { mutableStateOf<PendingRuntimePermission?>(null) }
+    val runtimePermissionLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            val pending = pendingRuntimePermission.value
+            pendingRuntimePermission.value = null
+            pending?.let { it.onResult(it.isGranted()) }
+        }
+
+    fun ensureRuntimePermissions(
+        permissions: List<String>,
+        isGranted: () -> Boolean,
+        onResult: (Boolean) -> Unit,
+    ) {
+        val missing =
+            permissions.filter {
+                ContextCompat.checkSelfPermission(permissionContext, it) !=
+                    PackageManager.PERMISSION_GRANTED
+            }
+        if (missing.isEmpty()) {
+            onResult(isGranted())
+            return
+        }
+        if (pendingRuntimePermission.value != null) {
+            onResult(false)
+            return
+        }
+        pendingRuntimePermission.value = PendingRuntimePermission(isGranted, onResult)
+        runtimePermissionLauncher.launch(missing.toTypedArray())
+    }
 
     fun createConfiguredWebView(context: Context, tabId: String): GlideWebView {
         return GlideWebView(context).apply {
+            val ownerWebView = this
             layoutParams =
                 FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
@@ -313,6 +363,94 @@ fun GlideWebViewPager(
 
                     override fun onReceivedIcon(view: WebView?, icon: Bitmap?) {
                         latestOnFaviconReceived(tabId, icon)
+                    }
+
+                    override fun onPermissionRequest(request: PermissionRequest?) {
+                        if (request == null) return
+                        val origin =
+                            (request.origin?.toString() ?: ownerWebView.url)
+                                ?.let { UrlUtils.extractOrigin(it) }
+                        if (origin == null) {
+                            request.deny()
+                            return
+                        }
+                        val permissions =
+                            latestSitePermissions.value[origin] ?: SitePermissions()
+                        val requestedResources = request.resources?.toList().orEmpty()
+                        val grantVideo =
+                            requestedResources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE) &&
+                                permissions.camera
+                        val grantAudio =
+                            requestedResources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE) &&
+                                permissions.microphone
+                        if (!grantVideo && !grantAudio) {
+                            request.deny()
+                            return
+                        }
+                        val grantedResources =
+                            buildList {
+                                if (grantVideo) add(PermissionRequest.RESOURCE_VIDEO_CAPTURE)
+                                if (grantAudio) add(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
+                            }
+                        val androidPermissions =
+                            buildList {
+                                if (grantVideo) add(Manifest.permission.CAMERA)
+                                if (grantAudio) add(Manifest.permission.RECORD_AUDIO)
+                            }
+                        ensureRuntimePermissions(
+                            permissions = androidPermissions,
+                            isGranted = {
+                                androidPermissions.all {
+                                    ContextCompat.checkSelfPermission(permissionContext, it) ==
+                                        PackageManager.PERMISSION_GRANTED
+                                }
+                            },
+                        ) { granted ->
+                            if (granted) {
+                                request.grant(grantedResources.toTypedArray())
+                            } else {
+                                request.deny()
+                            }
+                        }
+                    }
+
+                    override fun onGeolocationPermissionsShowPrompt(
+                        origin: String?,
+                        callback: GeolocationPermissions.Callback?,
+                    ) {
+                        if (callback == null) return
+                        val requestOrigin = origin ?: ownerWebView.url
+                        val normalizedOrigin = requestOrigin?.let { UrlUtils.extractOrigin(it) }
+                        if (normalizedOrigin == null) {
+                            callback.invoke(requestOrigin, false, false)
+                            return
+                        }
+                        val permissions =
+                            latestSitePermissions.value[normalizedOrigin] ?: SitePermissions()
+                        if (!permissions.location) {
+                            callback.invoke(requestOrigin, false, false)
+                            return
+                        }
+                        val locationPermissions =
+                            listOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION,
+                            )
+                        ensureRuntimePermissions(
+                            permissions = locationPermissions,
+                            isGranted = {
+                                ContextCompat.checkSelfPermission(
+                                    permissionContext,
+                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                ) == PackageManager.PERMISSION_GRANTED ||
+                                    ContextCompat.checkSelfPermission(
+                                        permissionContext,
+                                        Manifest.permission.ACCESS_COARSE_LOCATION,
+                                    ) == PackageManager.PERMISSION_GRANTED
+                            },
+                        ) { granted ->
+                            callback.invoke(requestOrigin, granted, granted)
+                        }
                     }
                 }
 
@@ -491,6 +629,11 @@ fun GlideWebViewPager(
                 lastRequestedUrls.remove(next.tabId)
                 onConsumeCommand(next)
             }
+
+            is WebCommand.ClearSiteData -> {
+                clearSiteDataForOrigin(webViewPool[next.tabId], next.origin)
+                onConsumeCommand(next)
+            }
         }
     }
 
@@ -655,4 +798,48 @@ fun GlideWebViewPager(
             }
         }
     }
+}
+
+/**
+ * Clears cookies and local site data for one origin, clears WebView's cached files,
+ * and reloads the page so the change is reflected immediately.
+ */
+private fun clearSiteDataForOrigin(webView: GlideWebView?, origin: String) {
+    val cookieManager = CookieManager.getInstance()
+    val cookieNames =
+        cookieManager
+            .getCookie(origin)
+            .orEmpty()
+            .split(';')
+            .mapNotNull { part ->
+                part.substringBefore('=').trim().takeIf { it.isNotEmpty() }
+            }
+            .distinct()
+    val host = Uri.parse(origin).host.orEmpty()
+    val parentHost = host.removePrefix("www.")
+    val domains =
+        if (host.isBlank()) {
+            emptyList()
+        } else {
+            listOf(host, ".$host", parentHost, ".$parentHost").distinct()
+        }
+
+    for (name in cookieNames) {
+        val expired =
+            "$name=; Max-Age=0; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/"
+        runCatching { cookieManager.setCookie(origin, expired) }
+        for (domain in domains) {
+            runCatching { cookieManager.setCookie(origin, "$expired; domain=$domain") }
+        }
+    }
+    cookieManager.flush()
+
+    val webStorage = WebStorage.getInstance()
+    webStorage.deleteOrigin(origin)
+    webStorage.deleteOrigin("$origin/")
+
+    // WebView has no per-origin cache clear, so cached files are cleared globally.
+    webView?.clearCache(true)
+    webView?.clearFormData()
+    webView?.reload()
 }

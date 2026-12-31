@@ -25,6 +25,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.example.data.FavoritesRepository
 import com.example.data.GlideDatabase
 import com.example.data.OpenTabsRepository
+import com.example.data.SiteSettingsStore
 import com.example.ui.browser.BrowserScreen
 import com.example.ui.browser.BrowserViewModel
 import com.example.ui.browser.DockedVideo
@@ -41,6 +42,7 @@ class MainActivity : ComponentActivity() {
         BrowserViewModel.Factory(
             favoritesRepository = FavoritesRepository(db.favoriteDao()),
             openTabsRepository = OpenTabsRepository(db.openTabDao()),
+            siteSettingsStore = SiteSettingsStore(applicationContext),
         )
     }
 
