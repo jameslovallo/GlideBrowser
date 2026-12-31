@@ -58,7 +58,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -80,6 +79,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -172,7 +172,16 @@ fun FloatingTabCapsuleDock(
     )
 
     val keyboardController = LocalSoftwareKeyboardController.current
+    val clipboard = LocalClipboardManager.current
     val focusRequester = remember { FocusRequester() }
+    var urlFieldValue by remember(isUrlSheetOpen, urlInitialText) {
+        mutableStateOf(
+            TextFieldValue(
+                text = urlInitialText,
+                selection = TextRange(0, urlInitialText.length),
+            )
+        )
+    }
     var favoriteToRename by remember { mutableStateOf<FavoriteEntity?>(null) }
     LaunchedEffect(isUrlSheetOpen) {
         if (!isUrlSheetOpen) {
@@ -275,7 +284,8 @@ fun FloatingTabCapsuleDock(
                         ) { urlMode ->
                             if (urlMode) {
                                 CapsuleUrlInput(
-                                    initialText = urlInitialText,
+                                    fieldValue = urlFieldValue,
+                                    onFieldValueChange = { urlFieldValue = it },
                                     focusRequester = focusRequester,
                                     onSubmit = onSubmitAddress,
                                     modifier = Modifier.fillMaxSize(),
@@ -300,11 +310,44 @@ fun FloatingTabCapsuleDock(
                 }
             }
 
-            // Circular Plus button that morphs into a Close icon and rides up beside the URL bar.
-            PlusOrCloseButton(
-                isCloseMode = isUrlSheetOpen,
+            // Circular dock action button: plus in tab mode, contextual action while entering an
+            // address (paste when empty, search for queries, globe for URLs).
+            val trimmedUrlInput = urlFieldValue.text.trim()
+            val isUrlInput = trimmedUrlInput.isNotEmpty() && UrlUtils.isUrlInput(trimmedUrlInput)
+            DockActionButton(
+                isUrlMode = isUrlSheetOpen,
+                icon =
+                    when {
+                        !isUrlSheetOpen -> Icons.Rounded.Add
+                        trimmedUrlInput.isEmpty() -> Icons.Rounded.ContentPaste
+                        isUrlInput -> Icons.Rounded.Public
+                        else -> Icons.Rounded.Search
+                    },
+                contentDescription =
+                    when {
+                        !isUrlSheetOpen -> stringResource(R.string.action_new_tab)
+                        trimmedUrlInput.isEmpty() ->
+                            stringResource(R.string.action_paste_and_go)
+                        isUrlInput -> stringResource(R.string.action_go)
+                        else -> stringResource(R.string.action_search)
+                    },
                 interactive = isVisible,
-                onClick = onPlusButtonClick,
+                onClick = {
+                    if (!isUrlSheetOpen) {
+                        onPlusButtonClick()
+                    } else if (trimmedUrlInput.isEmpty()) {
+                        val pasted = clipboard.getText()?.text?.trim().orEmpty()
+                        if (pasted.isNotEmpty()) {
+                            urlFieldValue =
+                                TextFieldValue(
+                                    text = pasted,
+                                    selection = TextRange(pasted.length),
+                                )
+                        }
+                    } else {
+                        onSubmitAddress(urlFieldValue.text)
+                    }
+                },
                 onLongClick = onPlusButtonLongClick,
             )
         }
@@ -325,21 +368,13 @@ fun FloatingTabCapsuleDock(
 
 @Composable
 private fun CapsuleUrlInput(
-    initialText: String,
+    fieldValue: TextFieldValue,
+    onFieldValueChange: (TextFieldValue) -> Unit,
     focusRequester: FocusRequester,
     onSubmit: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var fieldValue by remember(initialText) {
-        mutableStateOf(
-            TextFieldValue(
-                text = initialText,
-                selection = TextRange(0, initialText.length),
-            )
-        )
-    }
     val keyboardController = LocalSoftwareKeyboardController.current
-    val clipboard = LocalClipboardManager.current
 
     LaunchedEffect(Unit) {
         focusRequester.requestFocus()
@@ -373,7 +408,7 @@ private fun CapsuleUrlInput(
             }
             BasicTextField(
                 value = fieldValue,
-                onValueChange = { fieldValue = it },
+                onValueChange = onFieldValueChange,
                 singleLine = true,
                 textStyle =
                     MaterialTheme.typography.bodyLarge.copy(
@@ -401,39 +436,15 @@ private fun CapsuleUrlInput(
 
         if (fieldValue.text.isNotEmpty()) {
             IconButton(
-                onClick = { fieldValue = TextFieldValue("") },
+                onClick = {
+                    onFieldValueChange(TextFieldValue(""))
+                    focusRequester.requestFocus()
+                },
                 modifier = Modifier.testTag("url_bar_clear_button"),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
                     contentDescription = stringResource(R.string.action_clear_url),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            FilledTonalButton(
-                onClick = { onSubmit(fieldValue.text) },
-                shape = CircleShape,
-                modifier = Modifier.height(48.dp).testTag("url_bar_go_button"),
-            ) {
-                Text(text = stringResource(R.string.action_go))
-            }
-        } else {
-            IconButton(
-                onClick = {
-                    val pasted = clipboard.getText()?.text?.trim().orEmpty()
-                    if (pasted.isNotEmpty()) {
-                        fieldValue =
-                            TextFieldValue(
-                                text = pasted,
-                                selection = TextRange(pasted.length),
-                            )
-                    }
-                },
-                modifier = Modifier.testTag("url_bar_paste_button"),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.ContentPaste,
-                    contentDescription = stringResource(R.string.action_paste_and_go),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -861,8 +872,10 @@ fun SiteIconBadge(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PlusOrCloseButton(
-    isCloseMode: Boolean,
+private fun DockActionButton(
+    isUrlMode: Boolean,
+    icon: ImageVector,
+    contentDescription: String,
     interactive: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
@@ -870,27 +883,18 @@ private fun PlusOrCloseButton(
     val haptic = LocalHapticFeedback.current
     val containerColor by animateColorAsState(
         targetValue =
-            if (isCloseMode) MaterialTheme.colorScheme.secondaryContainer
+            if (isUrlMode) MaterialTheme.colorScheme.secondaryContainer
             else MaterialTheme.colorScheme.primaryContainer,
         animationSpec = GlideMotion.effectsSpring(),
-        label = "plusContainerColor",
+        label = "dockActionContainerColor",
     )
     val iconColor by animateColorAsState(
         targetValue =
-            if (isCloseMode) MaterialTheme.colorScheme.onSecondaryContainer
+            if (isUrlMode) MaterialTheme.colorScheme.onSecondaryContainer
             else MaterialTheme.colorScheme.onPrimaryContainer,
         animationSpec = GlideMotion.effectsSpring(),
-        label = "plusIconColor",
+        label = "dockActionIconColor",
     )
-    val rotation by animateFloatAsState(
-        targetValue = if (isCloseMode) 90f else 0f,
-        animationSpec = GlideMotion.spatialFastSpring(),
-        label = "plusRotation",
-    )
-
-    val desc =
-        if (isCloseMode) stringResource(R.string.action_close_sheet)
-        else stringResource(R.string.action_new_tab)
     val longClickLabel = stringResource(R.string.action_open_settings)
 
     Surface(
@@ -905,20 +909,20 @@ private fun PlusOrCloseButton(
                 .combinedClickable(
                     enabled = interactive,
                     role = Role.Button,
-                    onLongClickLabel = if (isCloseMode) null else longClickLabel,
+                    onLongClickLabel = if (isUrlMode) null else longClickLabel,
                     onLongClick = {
-                        if (!isCloseMode) {
+                        if (!isUrlMode) {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             onLongClick()
                         }
                     },
                     onClick = onClick,
                 )
-                .testTag(if (isCloseMode) "close_url_sheet_button" else "new_tab_plus_button"),
+                .testTag(if (isUrlMode) "url_bar_action_button" else "new_tab_plus_button"),
     ) {
         Box(contentAlignment = Alignment.Center) {
             AnimatedContent(
-                targetState = isCloseMode,
+                targetState = icon,
                 transitionSpec = {
                     (fadeIn(GlideMotion.effectsSpring()) + scaleIn(GlideMotion.spatialFastSpring()))
                         .togetherWith(
@@ -926,13 +930,13 @@ private fun PlusOrCloseButton(
                                 scaleOut(GlideMotion.spatialFastSpring())
                         )
                 },
-                label = "plusCloseIcon",
-            ) { closing ->
+                label = "dockActionIcon",
+            ) { currentIcon ->
                 Icon(
-                    imageVector = if (closing) Icons.Rounded.Close else Icons.Rounded.Add,
-                    contentDescription = desc,
+                    imageVector = currentIcon,
+                    contentDescription = contentDescription,
                     tint = iconColor,
-                    modifier = Modifier.size(24.dp).rotate(if (closing) 0f else rotation),
+                    modifier = Modifier.size(24.dp),
                 )
             }
         }

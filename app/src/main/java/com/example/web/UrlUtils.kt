@@ -6,6 +6,7 @@ import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 
 object UrlUtils {
+    private const val SEARCH_URL_PREFIX = "https://www.google.com/search?q="
     private val ALLOWED_SCHEMES = setOf("http", "https")
     private val BLOCKED_PREFIXES = listOf("javascript:", "file:", "content:", "data:", "vbscript:", "blob:")
     private val DOMAIN_REGEX =
@@ -44,7 +45,13 @@ object UrlUtils {
 
         // Treat anything else as a search query.
         val encoded = URLEncoder.encode(trimmed, StandardCharsets.UTF_8.name())
-        return "https://www.google.com/search?q=$encoded"
+        return SEARCH_URL_PREFIX + encoded
+    }
+
+    /** True when the input resolves to an address instead of a search query. */
+    fun isUrlInput(rawInput: String): Boolean {
+        val normalized = normalizeInputToUrl(rawInput) ?: return false
+        return !normalized.startsWith(SEARCH_URL_PREFIX)
     }
 
     fun isSafeHttpUrl(url: String?): Boolean {
