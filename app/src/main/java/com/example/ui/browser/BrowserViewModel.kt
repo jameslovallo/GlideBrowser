@@ -786,7 +786,7 @@ class BrowserViewModel(
                             id = videoId,
                             sourceTabId = tabId,
                             pageUrl = pageUrl,
-                            mediaUrl = if (useHls) chosenUrl!! else if (isDirectHttp) src else "",
+                            mediaUrl = if (useHls) chosenUrl else if (isDirectHttp) src else "",
                             title = title,
                             aspectRatio = aspectRatio,
                             startPositionMs = startMs,
