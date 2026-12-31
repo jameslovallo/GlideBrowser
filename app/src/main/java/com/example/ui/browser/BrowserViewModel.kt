@@ -395,7 +395,6 @@ class BrowserViewModel(
                     activeSheet = ActiveSheet.NewTabUrl(),
                     isBottomChromeVisible = true,
                     readingMode = ReadingModeState.Hidden,
-                    statusMessage = "TAB_CLOSED",
                 )
             }
         } else {
@@ -412,7 +411,6 @@ class BrowserViewModel(
                     activeSheet = ActiveSheet.None,
                     isBottomChromeVisible = true,
                     readingMode = ReadingModeState.Hidden,
-                    statusMessage = "TAB_CLOSED",
                 )
             }
         }
@@ -456,23 +454,21 @@ class BrowserViewModel(
             val added = favoritesRepository.toggleFavorite(tab.url, tab.title, tab.iconUrl)
             if (added && tab.iconBitmap != null) {
                 _uiState.update { state ->
-                    state.copy(
-                        favoriteIcons = state.favoriteIcons + (tab.url to tab.iconBitmap),
-                        statusMessage = "FAV_ADDED",
-                    )
-                }
-            } else {
-                _uiState.update { state ->
-                    state.copy(statusMessage = if (added) "FAV_ADDED" else "FAV_REMOVED")
+                    state.copy(favoriteIcons = state.favoriteIcons + (tab.url to tab.iconBitmap))
                 }
             }
+        }
+    }
+
+    fun renameFavorite(url: String, newTitle: String) {
+        viewModelScope.launch {
+            favoritesRepository.renameFavorite(url, newTitle)
         }
     }
 
     fun removeFavorite(url: String) {
         viewModelScope.launch {
             favoritesRepository.removeFavorite(url)
-            _uiState.update { it.copy(statusMessage = "FAV_REMOVED") }
         }
     }
 

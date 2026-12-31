@@ -20,6 +20,9 @@ interface FavoriteDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(favorite: FavoriteEntity)
 
+    @Query("UPDATE favorites SET title = :title WHERE url = :url")
+    suspend fun updateTitleByUrl(url: String, title: String)
+
     @Query("DELETE FROM favorites WHERE url = :url")
     suspend fun deleteByUrl(url: String)
 }

@@ -149,9 +149,6 @@ fun BrowserScreen(
         }
     }
 
-    val favAddedText = stringResource(R.string.favorite_added)
-    val favRemovedText = stringResource(R.string.favorite_removed)
-    val tabClosedText = stringResource(R.string.tab_closed)
     val blockedSchemeText = stringResource(R.string.error_blocked_scheme)
     val castUnavailableText = stringResource(R.string.cast_unavailable)
     val shareChooserTitle = stringResource(R.string.share_chooser_title)
@@ -159,9 +156,6 @@ fun BrowserScreen(
     LaunchedEffect(uiState.statusMessage) {
         val message =
             when (uiState.statusMessage) {
-                "FAV_ADDED" -> favAddedText
-                "FAV_REMOVED" -> favRemovedText
-                "TAB_CLOSED" -> tabClosedText
                 "BLOCKED_SCHEME" -> blockedSchemeText
                 "CAST_UNAVAILABLE" -> castUnavailableText
                 else -> null
@@ -406,6 +400,7 @@ fun BrowserScreen(
                     onPlusButtonClick = viewModel::toggleUrlSheet,
                     onSubmitAddress = { raw -> viewModel.submitAddress(raw) },
                     onOpenFavorite = { fav -> viewModel.openFavorite(fav.url, fav.title) },
+                    onRenameFavorite = viewModel::renameFavorite,
                     onRemoveFavorite = viewModel::removeFavorite,
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )

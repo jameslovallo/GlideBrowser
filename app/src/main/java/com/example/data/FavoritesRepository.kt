@@ -26,6 +26,13 @@ class FavoritesRepository(private val favoriteDao: FavoriteDao) {
         }
     }
 
+    suspend fun renameFavorite(url: String, newTitle: String) {
+        val cleanUrl = url.trim()
+        val cleanTitle = newTitle.trim()
+        if (cleanUrl.isEmpty() || cleanTitle.isEmpty()) return
+        favoriteDao.updateTitleByUrl(cleanUrl, cleanTitle)
+    }
+
     suspend fun removeFavorite(url: String) {
         favoriteDao.deleteByUrl(url)
     }

@@ -51,8 +51,10 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -60,8 +62,10 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -140,6 +144,7 @@ fun FloatingTabCapsuleDock(
     onPlusButtonClick: () -> Unit,
     onSubmitAddress: (String) -> Unit,
     onOpenFavorite: (FavoriteEntity) -> Unit,
+    onRenameFavorite: (url: String, newTitle: String) -> Unit,
     onRemoveFavorite: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -166,9 +171,11 @@ fun FloatingTabCapsuleDock(
 
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusRequester = remember { FocusRequester() }
+    var favoriteToRename by remember { mutableStateOf<FavoriteEntity?>(null) }
     LaunchedEffect(isUrlSheetOpen) {
         if (!isUrlSheetOpen) {
             keyboardController?.hide()
+            favoriteToRename = null
         }
     }
 
@@ -219,6 +226,7 @@ fun FloatingTabCapsuleDock(
                         favorite = fav,
                         iconBitmap = favoriteIcons[fav.url],
                         onClick = { onOpenFavorite(fav) },
+                        onRename = { favoriteToRename = fav },
                         onRemove = { onRemoveFavorite(fav.url) },
                     )
                 }
@@ -297,6 +305,18 @@ fun FloatingTabCapsuleDock(
                 onClick = onPlusButtonClick,
             )
         }
+    }
+
+    val pendingRename = favoriteToRename
+    if (pendingRename != null) {
+        RenameFavoriteDialog(
+            favorite = pendingRename,
+            onDismiss = { favoriteToRename = null },
+            onSave = { newTitle ->
+                onRenameFavorite(pendingRename.url, newTitle)
+                favoriteToRename = null
+            },
+        )
     }
 }
 
@@ -424,6 +444,7 @@ private fun FavoriteChip(
     favorite: FavoriteEntity,
     iconBitmap: Bitmap?,
     onClick: () -> Unit,
+    onRename: () -> Unit,
     onRemove: () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
@@ -480,15 +501,108 @@ private fun FavoriteChip(
             onDismissRequest = { showMenu = false },
         ) {
             DropdownMenuItem(
+                text = { Text(stringResource(R.string.action_rename)) },
+                leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                onClick = {
+                    showMenu = false
+                    onRename()
+                },
+                modifier = Modifier.testTag("favorite_menu_rename"),
+            )
+            DropdownMenuItem(
                 text = { Text(stringResource(R.string.action_remove)) },
                 leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null) },
                 onClick = {
                     showMenu = false
                     onRemove()
                 },
+                modifier = Modifier.testTag("favorite_menu_remove"),
             )
         }
     }
+}
+
+@Composable
+private fun RenameFavoriteDialog(
+    favorite: FavoriteEntity,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit,
+) {
+    val initialName = favorite.title.ifBlank { UrlUtils.extractDomain(favorite.url) }
+    var textValue by remember(favorite.url, initialName) {
+        mutableStateOf(
+            TextFieldValue(
+                text = initialName,
+                selection = TextRange(0, initialName.length),
+            )
+        )
+    }
+    val focusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val trimmed = textValue.text.trim()
+
+    LaunchedEffect(Unit) {
+        focusRequester.requestFocus()
+        keyboardController?.show()
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(text = stringResource(R.string.rename_favorite_title)) },
+        text = {
+            OutlinedTextField(
+                value = textValue,
+                onValueChange = { textValue = it },
+                label = { Text(stringResource(R.string.rename_favorite_label)) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions =
+                    KeyboardActions(
+                        onDone = {
+                            if (trimmed.isNotEmpty()) onSave(trimmed)
+                        }
+                    ),
+                trailingIcon =
+                    if (textValue.text.isNotEmpty()) {
+                        {
+                            IconButton(
+                                onClick = { textValue = TextFieldValue("") },
+                                modifier = Modifier.testTag("rename_favorite_clear_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = stringResource(R.string.action_clear_name),
+                                )
+                            }
+                        }
+                    } else {
+                        null
+                    },
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focusRequester)
+                        .testTag("rename_favorite_input"),
+            )
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onSave(trimmed) },
+                enabled = trimmed.isNotEmpty(),
+                modifier = Modifier.testTag("rename_favorite_save_button"),
+            ) {
+                Text(stringResource(R.string.action_save))
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("rename_favorite_cancel_button"),
+            ) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        },
+    )
 }
 
 @Composable
