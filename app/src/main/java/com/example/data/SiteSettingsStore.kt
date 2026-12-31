@@ -21,6 +21,10 @@ data class SitePermissions(
     val camera: Boolean = true,
     val microphone: Boolean = true,
     val clipboard: Boolean = true,
+    /** Per-site ad blocking override; null follows the global setting. */
+    val blockAds: Boolean? = null,
+    /** Per-site cookie banner override; null follows the global setting. */
+    val cookieAutoAccept: Boolean? = null,
 ) {
     fun isAllowed(permission: SitePermission): Boolean =
         when (permission) {
@@ -40,20 +44,45 @@ data class SitePermissions(
             SitePermission.CLIPBOARD -> copy(clipboard = allowed)
         }
 
-    internal fun encode(): String =
-        listOf(notifications, location, camera, microphone, clipboard)
-            .joinToString(",") { if (it) "1" else "0" }
+    internal fun encode(): String {
+        val permissions =
+            listOf(notifications, location, camera, microphone, clipboard)
+                .joinToString(",") { if (it) "1" else "0" }
+        val blockAdsValue = blockAds?.let { if (it) "1" else "0" } ?: ""
+        val cookieValue = cookieAutoAccept?.let { if (it) "1" else "0" } ?: ""
+        return "$permissions,$blockAdsValue,$cookieValue"
+    }
 
     companion object {
         internal fun decode(raw: String): SitePermissions? {
             val parts = raw.split(",")
-            if (parts.size != 5 || parts.any { it != "0" && it != "1" }) return null
+            if (parts.size != 5 && parts.size != 7) return null
+            val bits = parts.subList(0, 5)
+            if (bits.any { it != "0" && it != "1" }) return null
+            val blockAds =
+                when (parts.getOrNull(5)) {
+                    null,
+                    "" -> null
+                    "1" -> true
+                    "0" -> false
+                    else -> return null
+                }
+            val cookieAutoAccept =
+                when (parts.getOrNull(6)) {
+                    null,
+                    "" -> null
+                    "1" -> true
+                    "0" -> false
+                    else -> return null
+                }
             return SitePermissions(
                 notifications = parts[0] == "1",
                 location = parts[1] == "1",
                 camera = parts[2] == "1",
                 microphone = parts[3] == "1",
                 clipboard = parts[4] == "1",
+                blockAds = blockAds,
+                cookieAutoAccept = cookieAutoAccept,
             )
         }
     }

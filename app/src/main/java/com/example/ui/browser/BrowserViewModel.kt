@@ -9,6 +9,7 @@ import com.example.data.FavoritesRepository
 import com.example.data.OpenTabEntity
 import com.example.data.OpenTabsRepository
 import com.example.data.SitePermission
+import com.example.data.SitePermissions
 import com.example.data.SiteSettingsStore
 import com.example.web.SiteIconResolver
 import com.example.web.UrlUtils
@@ -270,6 +271,27 @@ class BrowserViewModel(
         siteSettingsStore.save(normalized, updated)
     }
 
+    fun setSiteBlockAds(origin: String?, enabled: Boolean) {
+        updateSitePermissions(origin) { it.copy(blockAds = enabled) }
+    }
+
+    fun setSiteCookieAutoAccept(origin: String?, enabled: Boolean) {
+        updateSitePermissions(origin) { it.copy(cookieAutoAccept = enabled) }
+    }
+
+    private fun updateSitePermissions(
+        origin: String?,
+        transform: (SitePermissions) -> SitePermissions,
+    ) {
+        val normalized = UrlUtils.extractOrigin(origin) ?: return
+        val current = _uiState.value.permissionsForOrigin(normalized)
+        val updated = transform(current)
+        _uiState.update { state ->
+            state.copy(sitePermissions = state.sitePermissions + (normalized to updated))
+        }
+        siteSettingsStore.save(normalized, updated)
+    }
+
     fun clearSiteData(tabId: String) {
         val tab = _uiState.value.tabs.firstOrNull { it.id == tabId } ?: return
         val origin = UrlUtils.extractOrigin(tab.url) ?: return
@@ -317,6 +339,10 @@ class BrowserViewModel(
 
     fun updateAdFiltersNow() {
         adBlocker.updateNow()
+    }
+
+    fun setFilterListEnabled(id: String, enabled: Boolean) {
+        adBlocker.setFilterListEnabled(id, enabled)
     }
 
     fun handleIncomingUrl(rawUrl: String) {

@@ -87,6 +87,8 @@ fun BrowserScreen(
     val haptic = LocalHapticFeedback.current
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
+    val fullscreenController = remember(context) { WebFullscreenController(context) }
+    val isWebFullscreen = fullscreenController.isFullscreen
 
     val tabs = uiState.tabs
     val activeTab = uiState.activeTab
@@ -142,12 +144,14 @@ fun BrowserScreen(
     // Back navigation order: close video -> close sheet -> exit reading mode -> WebView history back.
     BackHandler(
         enabled =
-            dockedVideo != null ||
+            isWebFullscreen ||
+                dockedVideo != null ||
                 uiState.activeSheet !is ActiveSheet.None ||
                 uiState.readingMode !is ReadingModeState.Hidden ||
                 activeTab?.canGoBack == true
     ) {
         when {
+            isWebFullscreen -> fullscreenController.hide()
             dockedVideo != null -> viewModel.closeDockedVideo()
             uiState.activeSheet !is ActiveSheet.None -> viewModel.dismissSheet()
             uiState.readingMode !is ReadingModeState.Hidden -> viewModel.exitReadingMode()
@@ -266,6 +270,7 @@ fun BrowserScreen(
                             viewModel.triggerPullToRefresh()
                         },
                         sitePermissions = uiState.sitePermissions,
+                        fullscreenController = fullscreenController,
                         onPlayingVideoLongPressed = { tabId, rawJson, userAgent ->
                             viewModel.onPlayingVideoLongPressed(
                                 tabId = tabId,
@@ -305,6 +310,7 @@ fun BrowserScreen(
                 tabs = tabs,
                 favoriteUrls = uiState.favoriteUrls,
                 sitePermissions = uiState.sitePermissions,
+                adBlock = uiState.adBlock,
                 onDismiss = viewModel::dismissSheet,
                 onBack = viewModel::goBack,
                 onForward = viewModel::goForward,
@@ -324,6 +330,8 @@ fun BrowserScreen(
                 onOpenSiteSettings = viewModel::openSiteSettings,
                 onBackToTabActions = viewModel::openTabActions,
                 onSetSitePermission = viewModel::setSitePermission,
+                onSetSiteBlockAds = viewModel::setSiteBlockAds,
+                onSetSiteCookieAutoAccept = viewModel::setSiteCookieAutoAccept,
                 onClearSiteData = viewModel::clearSiteData,
             )
 
@@ -423,6 +431,7 @@ fun BrowserScreen(
                         onAutoUpdateChange = viewModel::setAdAutoUpdate,
                         onUpdateIntervalChange = viewModel::setAdUpdateIntervalHours,
                         onUpdateNow = viewModel::updateAdFiltersNow,
+                        onFilterListEnabledChange = viewModel::setFilterListEnabled,
                     )
                 }
 

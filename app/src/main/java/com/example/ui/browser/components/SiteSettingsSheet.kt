@@ -21,7 +21,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.Cookie
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Notifications
@@ -46,6 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.adblock.AdBlockUiState
 import com.example.data.SitePermission
 import com.example.data.SitePermissions
 import com.example.ui.browser.BrowserTab
@@ -60,8 +63,11 @@ internal fun SiteSettingsSheet(
     tab: BrowserTab,
     origin: String,
     permissions: SitePermissions,
+    adBlock: AdBlockUiState,
     maxHeight: Dp,
     onBackToTabActions: () -> Unit,
+    onBlockAdsChanged: (Boolean) -> Unit,
+    onCookieAutoAcceptChanged: (Boolean) -> Unit,
     onPermissionChanged: (SitePermission, Boolean) -> Unit,
     onClearSiteData: () -> Unit,
 ) {
@@ -102,6 +108,14 @@ internal fun SiteSettingsSheet(
                 tab = tab,
                 domain = domain,
                 onBack = onBackToTabActions,
+            )
+
+            SiteSettingsSectionTitle(stringResource(R.string.settings_section_blocking))
+            SiteAdBlockingCard(
+                blockAds = permissions.blockAds ?: adBlock.adBlockEnabled,
+                cookieAutoAccept = permissions.cookieAutoAccept ?: adBlock.cookieAutoAccept,
+                onBlockAdsChange = onBlockAdsChanged,
+                onCookieAutoAcceptChange = onCookieAutoAcceptChanged,
             )
 
             SiteSettingsSectionTitle(stringResource(R.string.site_settings_section_storage))
@@ -181,6 +195,90 @@ private fun SiteSettingsSectionTitle(title: String) {
         color = MaterialTheme.colorScheme.primary,
         modifier = Modifier.padding(start = 4.dp, top = 4.dp),
     )
+}
+
+@Composable
+private fun SiteAdBlockingCard(
+    blockAds: Boolean,
+    cookieAutoAccept: Boolean,
+    onBlockAdsChange: (Boolean) -> Unit,
+    onCookieAutoAcceptChange: (Boolean) -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(vertical = 2.dp)) {
+            SiteAdBlockToggleRow(
+                icon = Icons.Rounded.Block,
+                title = stringResource(R.string.settings_block_ads),
+                description = stringResource(R.string.settings_block_ads_desc),
+                checked = blockAds,
+                onCheckedChange = onBlockAdsChange,
+                testTag = "site_setting_block_ads",
+            )
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+            )
+            SiteAdBlockToggleRow(
+                icon = Icons.Rounded.Cookie,
+                title = stringResource(R.string.settings_cookie_auto_accept),
+                description = stringResource(R.string.settings_cookie_auto_accept_desc),
+                checked = cookieAutoAccept,
+                onCheckedChange = onCookieAutoAcceptChange,
+                testTag = "site_setting_cookie_auto_accept",
+            )
+        }
+    }
+}
+
+@Composable
+private fun SiteAdBlockToggleRow(
+    icon: ImageVector,
+    title: String,
+    description: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    testTag: String,
+) {
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .toggleable(
+                    value = checked,
+                    role = Role.Switch,
+                    onValueChange = onCheckedChange,
+                )
+                .testTag(testTag)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(modifier = Modifier.size(32.dp), contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(checked = checked, onCheckedChange = null)
+    }
 }
 
 @Composable

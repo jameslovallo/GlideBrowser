@@ -2,7 +2,9 @@ package com.example.ui.browser
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -13,6 +15,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.PermissionRequest
@@ -60,6 +63,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -70,7 +74,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.example.R
+import com.example.adblock.AdBlockSnapshot
 import com.example.adblock.AdBlocker
 import com.example.adblock.CookieBannerScript
 import com.example.adblock.inferRequestType
@@ -87,6 +95,83 @@ private data class PendingRuntimePermission(
     val isGranted: () -> Boolean,
     val onResult: (Boolean) -> Unit,
 )
+
+/**
+ * Hosts HTML5 fullscreen video views above the whole window and hides the system bars while a
+ * regular page video is fullscreen.
+ */
+class WebFullscreenController(context: Context) {
+    private val activity: Activity? = context.findActivity()
+
+    var isFullscreen by mutableStateOf(false)
+        private set
+
+    private var host: FrameLayout? = null
+    private var callback: WebChromeClient.CustomViewCallback? = null
+
+    fun show(view: View, cb: WebChromeClient.CustomViewCallback?) {
+        val act = activity
+        val decor = act?.window?.decorView as? ViewGroup
+        if (act == null || decor == null) {
+            cb?.onCustomViewHidden()
+            return
+        }
+        hide()
+        (view.parent as? ViewGroup)?.removeView(view)
+        val container =
+            FrameLayout(act).apply {
+                setBackgroundColor(android.graphics.Color.BLACK)
+                layoutParams =
+                    ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    )
+                addView(
+                    view,
+                    FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    ),
+                )
+            }
+        decor.addView(container)
+        host = container
+        callback = cb
+        isFullscreen = true
+        act.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val controller = WindowCompat.getInsetsController(act.window, decor)
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+    }
+
+    fun hide() {
+        val container = host ?: return
+        host = null
+        val cb = callback
+        callback = null
+        if (container.childCount > 0) {
+            container.removeViewAt(0)
+        }
+        (container.parent as? ViewGroup)?.removeView(container)
+        isFullscreen = false
+        activity?.let { act ->
+            act.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            val controller = WindowCompat.getInsetsController(act.window, act.window.decorView)
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+        cb?.onCustomViewHidden()
+    }
+}
+
+private fun Context.findActivity(): Activity? {
+    var current: Context? = this
+    while (current is ContextWrapper) {
+        if (current is Activity) return current
+        current = current.baseContext
+    }
+    return null
+}
 
 /**
  * Custom WebView supporting pull-to-refresh strictly when scrolled to the very top,
@@ -237,6 +322,7 @@ fun GlideWebViewPager(
     onPullRefresh: () -> Unit,
     onPlayingVideoLongPressed: (tabId: String, rawJson: String?, userAgent: String?) -> Unit,
     sitePermissions: Map<String, SitePermissions> = emptyMap(),
+    fullscreenController: WebFullscreenController? = null,
     suspendBackgroundWebViews: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
@@ -261,6 +347,7 @@ fun GlideWebViewPager(
     val latestOnPullRefresh by rememberUpdatedState(onPullRefresh)
     val latestOnPlayingVideoLongPressed by rememberUpdatedState(onPlayingVideoLongPressed)
     val latestSitePermissions = rememberUpdatedState(sitePermissions)
+    val latestFullscreenController = rememberUpdatedState(fullscreenController)
     val permissionContext = LocalContext.current
     val adBlocker = remember(permissionContext) { AdBlocker.getInstance(permissionContext) }
     val pendingRuntimePermission = remember { mutableStateOf<PendingRuntimePermission?>(null) }
@@ -429,6 +516,22 @@ fun GlideWebViewPager(
                             callback.invoke(requestOrigin, granted, granted)
                         }
                     }
+
+                    override fun onShowCustomView(
+                        view: View?,
+                        callback: WebChromeClient.CustomViewCallback?,
+                    ) {
+                        val controller = latestFullscreenController.value
+                        if (view == null || controller == null) {
+                            callback?.onCustomViewHidden()
+                            return
+                        }
+                        controller.show(view, callback)
+                    }
+
+                    override fun onHideCustomView() {
+                        latestFullscreenController.value?.hide()
+                    }
                 }
 
             webViewClient =
@@ -462,9 +565,24 @@ fun GlideWebViewPager(
                         val reqUrl = req.url?.toString() ?: return null
                         if (!req.isForMainFrame) {
                             val snapshot = adBlocker.currentSnapshot()
-                            if (snapshot.isActive) {
+                            val pageUrl = ownerWebView.topPageUrl
+                            val (adBlock, cookieAutoAccept) =
+                                effectiveAdBlockSettings(
+                                    snapshot,
+                                    latestSitePermissions.value,
+                                    pageUrl,
+                                )
+                            if (adBlock || cookieAutoAccept) {
                                 val type = inferRequestType(reqUrl, req.requestHeaders)
-                                if (snapshot.shouldBlock(reqUrl, ownerWebView.topPageUrl, type)) {
+                                if (
+                                    snapshot.shouldBlock(
+                                        reqUrl,
+                                        pageUrl,
+                                        type,
+                                        adBlock = adBlock,
+                                        cookieAutoAccept = cookieAutoAccept,
+                                    )
+                                ) {
                                     return blockedResourceResponse()
                                 }
                             }
@@ -510,7 +628,12 @@ fun GlideWebViewPager(
 
                     override fun onPageCommitVisible(view: WebView?, url: String?) {
                         if (view != null && !url.isNullOrBlank()) {
-                            applyAdBlockToPage(view, url, adBlocker)
+                            applyAdBlockToPage(
+                                view,
+                                url,
+                                adBlocker,
+                                latestSitePermissions.value,
+                            )
                         }
                     }
 
@@ -523,7 +646,7 @@ fun GlideWebViewPager(
                             view.canGoBack(),
                             view.canGoForward(),
                         )
-                        applyAdBlockToPage(view, url, adBlocker)
+                        applyAdBlockToPage(view, url, adBlocker, latestSitePermissions.value)
                         view.evaluateJavascript(WebPageScripts.EXTRACT_METADATA_AND_COLOR_JS) { raw ->
                             latestOnMetadataExtracted(tabId, url, raw)
                         }
@@ -627,6 +750,7 @@ fun GlideWebViewPager(
 
     DisposableEffect(Unit) {
         onDispose {
+            latestFullscreenController.value?.hide()
             mainHandler.removeCallbacksAndMessages(null)
             webViewPool.values.forEach { wv ->
                 (wv.parent as? ViewGroup)?.removeView(wv)
@@ -791,11 +915,31 @@ fun GlideWebViewPager(
 private fun blockedResourceResponse(): WebResourceResponse =
     WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
 
+/** Resolves global ad blocking settings with any per-site overrides for the page origin. */
+private fun effectiveAdBlockSettings(
+    snapshot: AdBlockSnapshot,
+    sitePermissions: Map<String, SitePermissions>,
+    pageUrl: String?,
+): Pair<Boolean, Boolean> {
+    val origin = UrlUtils.extractOrigin(pageUrl)
+    val site = origin?.let { sitePermissions[it] }
+    val adBlock = site?.blockAds ?: snapshot.adBlockEnabled
+    val cookieAutoAccept = site?.cookieAutoAccept ?: snapshot.cookieAutoAcceptEnabled
+    return adBlock to cookieAutoAccept
+}
+
 /** Injects element-hiding CSS and, when enabled, the cookie banner auto-accept script. */
-private fun applyAdBlockToPage(view: WebView, url: String, adBlocker: AdBlocker) {
+private fun applyAdBlockToPage(
+    view: WebView,
+    url: String,
+    adBlocker: AdBlocker,
+    sitePermissions: Map<String, SitePermissions>,
+) {
     val snapshot = adBlocker.currentSnapshot()
-    if (!snapshot.isActive) return
-    val css = snapshot.cosmeticCss(url)
+    val (adBlock, cookieAutoAccept) =
+        effectiveAdBlockSettings(snapshot, sitePermissions, url)
+    if (!adBlock && !cookieAutoAccept) return
+    val css = snapshot.cosmeticCss(url, adBlock = adBlock, cookieAutoAccept = cookieAutoAccept)
     if (css.isNotEmpty()) {
         val js =
             "(function(){try{var id='glide-adblock-style';var s=document.getElementById(id);" +
@@ -806,7 +950,13 @@ private fun applyAdBlockToPage(view: WebView, url: String, adBlocker: AdBlocker)
                 ";}catch(e){}})();"
         view.evaluateJavascript(js, null)
     }
-    if (snapshot.shouldAutoAcceptCookies(url)) {
+    if (
+        snapshot.shouldAutoAcceptCookies(
+            url,
+            adBlock = adBlock,
+            cookieAutoAccept = cookieAutoAccept,
+        )
+    ) {
         view.evaluateJavascript(CookieBannerScript.AUTO_ACCEPT_JS, null)
     }
 }

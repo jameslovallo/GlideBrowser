@@ -56,6 +56,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.adblock.AdBlockUiState
+import com.example.adblock.DEFAULT_FILTER_SOURCES
 import java.text.DateFormat
 import java.text.NumberFormat
 import java.util.Date
@@ -70,6 +71,7 @@ internal fun SettingsPage(
     onAutoUpdateChange: (Boolean) -> Unit,
     onUpdateIntervalChange: (Int) -> Unit,
     onUpdateNow: () -> Unit,
+    onFilterListEnabledChange: (String, Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -141,6 +143,7 @@ internal fun SettingsPage(
                     onAutoUpdateChange = onAutoUpdateChange,
                     onUpdateIntervalChange = onUpdateIntervalChange,
                     onUpdateNow = onUpdateNow,
+                    onFilterListEnabledChange = onFilterListEnabledChange,
                 )
 
                 Text(
@@ -166,6 +169,7 @@ private fun FilterListsCard(
     onAutoUpdateChange: (Boolean) -> Unit,
     onUpdateIntervalChange: (Int) -> Unit,
     onUpdateNow: () -> Unit,
+    onFilterListEnabledChange: (String, Boolean) -> Unit,
 ) {
     val neverText = stringResource(R.string.settings_last_updated_never)
     val lastUpdatedText =
@@ -246,6 +250,46 @@ private fun FilterListsCard(
                 onUpdateIntervalChange = onUpdateIntervalChange,
             )
         }
+        for (source in DEFAULT_FILTER_SOURCES) {
+            SettingsDivider()
+            FilterListToggleRow(
+                title = source.title,
+                checked = source.id in state.enabledFilterListIds,
+                onCheckedChange = { enabled -> onFilterListEnabledChange(source.id, enabled) },
+                testTag = "settings_filter_list_${source.id}",
+            )
+        }
+    }
+}
+
+@Composable
+private fun FilterListToggleRow(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    testTag: String,
+) {
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .toggleable(
+                    value = checked,
+                    role = Role.Switch,
+                    onValueChange = onCheckedChange,
+                )
+                .testTag(testTag)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+        )
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 

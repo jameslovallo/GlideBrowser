@@ -49,6 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.adblock.AdBlockUiState
 import com.example.data.SitePermission
 import com.example.data.SitePermissions
 import com.example.ui.browser.ActiveSheet
@@ -66,6 +67,7 @@ fun BrowserBottomSheetOverlay(
     tabs: List<BrowserTab>,
     favoriteUrls: Set<String>,
     sitePermissions: Map<String, SitePermissions>,
+    adBlock: AdBlockUiState,
     onDismiss: () -> Unit,
     onBack: (String) -> Unit,
     onForward: (String) -> Unit,
@@ -76,6 +78,8 @@ fun BrowserBottomSheetOverlay(
     onOpenSiteSettings: (String) -> Unit,
     onBackToTabActions: (String) -> Unit,
     onSetSitePermission: (String, SitePermission, Boolean) -> Unit,
+    onSetSiteBlockAds: (String, Boolean) -> Unit,
+    onSetSiteCookieAutoAccept: (String, Boolean) -> Unit,
     onClearSiteData: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -254,8 +258,13 @@ fun BrowserBottomSheetOverlay(
                         tab = settingsTab,
                         origin = origin,
                         permissions = sitePermissions[origin] ?: SitePermissions(),
+                        adBlock = adBlock,
                         maxHeight = maxSheetHeight,
                         onBackToTabActions = { onBackToTabActions(settingsTab.id) },
+                        onBlockAdsChanged = { enabled -> onSetSiteBlockAds(origin, enabled) },
+                        onCookieAutoAcceptChanged = { enabled ->
+                            onSetSiteCookieAutoAccept(origin, enabled)
+                        },
                         onPermissionChanged = { permission, allowed ->
                             onSetSitePermission(origin, permission, allowed)
                         },

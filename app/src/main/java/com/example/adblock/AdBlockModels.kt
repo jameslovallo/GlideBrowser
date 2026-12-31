@@ -16,12 +16,13 @@ data class AdBlockUiState(
     val networkRuleCount: Int = 0,
     val cosmeticRuleCount: Int = 0,
     val isRulesReady: Boolean = false,
+    val enabledFilterListIds: Set<String> = DEFAULT_FILTER_SOURCES.map { it.id }.toSet(),
 )
 
 /** Snapshot of the current settings and compiled rules, read from WebView IO threads. */
 class AdBlockSnapshot internal constructor(
-    private val adBlockEnabled: Boolean,
-    private val cookieAutoAcceptEnabled: Boolean,
+    val adBlockEnabled: Boolean,
+    val cookieAutoAcceptEnabled: Boolean,
     private val adEngine: FilterEngine,
     private val cookieEngine: FilterEngine,
 ) {
@@ -30,30 +31,46 @@ class AdBlockSnapshot internal constructor(
     val isActive: Boolean
         get() = adBlockEnabled || cookieAutoAcceptEnabled
 
-    fun shouldBlock(url: String, pageUrl: String?, type: RequestType): Boolean {
-        if (!isActive || type == RequestType.DOCUMENT) return false
-        if (adBlockEnabled && adEngine.shouldBlock(url, pageUrl, type)) return true
-        if (cookieAutoAcceptEnabled && cookieEngine.shouldBlock(url, pageUrl, type)) return true
+    fun shouldBlock(
+        url: String,
+        pageUrl: String?,
+        type: RequestType,
+        adBlock: Boolean = adBlockEnabled,
+        cookieAutoAccept: Boolean = cookieAutoAcceptEnabled,
+    ): Boolean {
+        if ((!adBlock && !cookieAutoAccept) || type == RequestType.DOCUMENT) return false
+        if (adBlock && adEngine.shouldBlock(url, pageUrl, type)) return true
+        if (cookieAutoAccept && cookieEngine.shouldBlock(url, pageUrl, type)) return true
         return false
     }
 
-    fun cosmeticCss(pageUrl: String?): String {
-        if (pageUrl.isNullOrBlank() || !isActive) return ""
+    fun cosmeticCss(
+        pageUrl: String?,
+        adBlock: Boolean = adBlockEnabled,
+        cookieAutoAccept: Boolean = cookieAutoAcceptEnabled,
+    ): String {
+        if (pageUrl.isNullOrBlank() || (!adBlock && !cookieAutoAccept)) return ""
         val key = pageUrl.substringBefore('#')
-        cssCache[key]?.let { return it }
+        val cacheKey =
+            "${if (adBlock) '1' else '0'}${if (cookieAutoAccept) '1' else '0'}|$key"
+        cssCache[cacheKey]?.let { return it }
         val sb = StringBuilder()
-        if (adBlockEnabled) sb.append(adEngine.cosmeticCss(pageUrl))
-        if (cookieAutoAcceptEnabled) sb.append(cookieEngine.cosmeticCss(pageUrl))
+        if (adBlock) sb.append(adEngine.cosmeticCss(pageUrl))
+        if (cookieAutoAccept) sb.append(cookieEngine.cosmeticCss(pageUrl))
         val css = sb.toString()
-        if (cssCache.size > 48) cssCache.clear()
-        cssCache[key] = css
+        if (cssCache.size > 96) cssCache.clear()
+        cssCache[cacheKey] = css
         return css
     }
 
-    fun shouldAutoAcceptCookies(pageUrl: String?): Boolean {
-        if (!cookieAutoAcceptEnabled || pageUrl.isNullOrBlank()) return false
+    fun shouldAutoAcceptCookies(
+        pageUrl: String?,
+        adBlock: Boolean = adBlockEnabled,
+        cookieAutoAccept: Boolean = cookieAutoAcceptEnabled,
+    ): Boolean {
+        if (!cookieAutoAccept || pageUrl.isNullOrBlank()) return false
         if (cookieEngine.pagePolicy(pageUrl).allowAll) return false
-        if (adBlockEnabled && adEngine.pagePolicy(pageUrl).allowAll) return false
+        if (adBlock && adEngine.pagePolicy(pageUrl).allowAll) return false
         return true
     }
 }

@@ -31,6 +31,7 @@ class AdBlocker private constructor(context: Context) {
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val updateMutex = Mutex()
+    private val engineMutex = Mutex()
     private val started = AtomicBoolean(false)
 
     private val _state = MutableStateFlow(loadInitialState())
@@ -67,6 +68,16 @@ class AdBlocker private constructor(context: Context) {
         prefs.edit().putBoolean(KEY_COOKIE_AUTO_ACCEPT, enabled).apply()
         _state.update { it.copy(cookieAutoAccept = enabled) }
         updateSnapshot()
+    }
+
+    fun setFilterListEnabled(id: String, enabled: Boolean) {
+        if (DEFAULT_FILTER_SOURCES.none { it.id == id }) return
+        val current = _state.value.enabledFilterListIds
+        if ((id in current) == enabled) return
+        val updated = if (enabled) current + id else current - id
+        prefs.edit().putBoolean(KEY_FILTER_LIST_PREFIX + id, enabled).apply()
+        _state.update { it.copy(enabledFilterListIds = updated) }
+        scope.launch { loadEnginesFromDisk() }
     }
 
     fun setAutoUpdateEnabled(enabled: Boolean) {
@@ -181,29 +192,34 @@ class AdBlocker private constructor(context: Context) {
     }
 
     private suspend fun loadEnginesFromDisk() {
-        val (ad, cookie) =
-            withContext(Dispatchers.Default) {
-                val adEngineCompiled = FilterEngine.compile(readGroup(FilterGroup.AD))
-                val cookieEngineCompiled = FilterEngine.compile(readGroup(FilterGroup.COOKIE))
-                adEngineCompiled to cookieEngineCompiled
+        engineMutex.withLock {
+            val enabledIds = _state.value.enabledFilterListIds
+            val (ad, cookie) =
+                withContext(Dispatchers.Default) {
+                    val adEngineCompiled =
+                        FilterEngine.compile(readGroup(FilterGroup.AD, enabledIds))
+                    val cookieEngineCompiled =
+                        FilterEngine.compile(readGroup(FilterGroup.COOKIE, enabledIds))
+                    adEngineCompiled to cookieEngineCompiled
+                }
+            adEngine = ad
+            cookieEngine = cookie
+            updateSnapshot()
+            _state.update {
+                it.copy(
+                    networkRuleCount = ad.networkRuleCount + cookie.networkRuleCount,
+                    cosmeticRuleCount = ad.cosmeticRuleCount + cookie.cosmeticRuleCount,
+                    isRulesReady = true,
+                )
             }
-        adEngine = ad
-        cookieEngine = cookie
-        updateSnapshot()
-        _state.update {
-            it.copy(
-                networkRuleCount = ad.networkRuleCount + cookie.networkRuleCount,
-                cosmeticRuleCount = ad.cosmeticRuleCount + cookie.cosmeticRuleCount,
-                isRulesReady = true,
-            )
         }
     }
 
-    private fun readGroup(group: FilterGroup): List<String> {
+    private fun readGroup(group: FilterGroup, enabledIds: Set<String>): List<String> {
         val dir = listsDir()
         val texts = ArrayList<String>()
         for (source in DEFAULT_FILTER_SOURCES) {
-            if (source.group != group) continue
+            if (source.group != group || source.id !in enabledIds) continue
             val file = File(dir, "${source.id}.txt")
             if (!file.isFile) continue
             try {
@@ -239,6 +255,11 @@ class AdBlocker private constructor(context: Context) {
                 if (storedInterval in UPDATE_INTERVAL_OPTIONS) storedInterval else 24,
             lastUpdatedMillis = prefs.getLong(KEY_LAST_UPDATED, 0L),
             lastUpdateHadErrors = prefs.getBoolean(KEY_LAST_UPDATE_HAD_ERRORS, false),
+            enabledFilterListIds =
+                DEFAULT_FILTER_SOURCES
+                    .filter { prefs.getBoolean(KEY_FILTER_LIST_PREFIX + it.id, true) }
+                    .map { it.id }
+                    .toSet(),
         )
     }
 
@@ -250,6 +271,7 @@ class AdBlocker private constructor(context: Context) {
         private const val KEY_UPDATE_INTERVAL_HOURS = "update_interval_hours"
         private const val KEY_LAST_UPDATED = "last_updated_millis"
         private const val KEY_LAST_UPDATE_HAD_ERRORS = "last_update_had_errors"
+        private const val KEY_FILTER_LIST_PREFIX = "filter_list_enabled_"
         private const val WORK_NAME = "glide_adblock_rule_update"
 
         @Volatile private var instance: AdBlocker? = null
