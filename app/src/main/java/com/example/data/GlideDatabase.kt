@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [FavoriteEntity::class, FavoriteFolderEntity::class, OpenTabEntity::class],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class GlideDatabase : RoomDatabase() {
@@ -73,6 +73,41 @@ abstract class GlideDatabase : RoomDatabase() {
                 }
             }
 
+        // Folders and top-level favorites now share a single ordering. Seed it from the previous
+        // display order: folders first, then top-level favorites.
+        private val MIGRATION_3_4 =
+            object : Migration(3, 4) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    var index = 0
+                    db.query(
+                        "SELECT `id` FROM `favorite_folders` ORDER BY `position` ASC, `createdAt` ASC"
+                    ).use { c ->
+                        while (c.moveToNext()) {
+                            val folderId = c.getString(0)
+                            db.execSQL(
+                                "UPDATE `favorite_folders` SET `position` = ? WHERE `id` = ?",
+                                arrayOf<Any>(index, folderId),
+                            )
+                            index++
+                        }
+                    }
+                    db.query(
+                        "SELECT `id` FROM `favorites` WHERE `folderId` IS NULL " +
+                            "OR `folderId` NOT IN (SELECT `id` FROM `favorite_folders`) " +
+                            "ORDER BY `position` ASC, `createdAt` DESC"
+                    ).use { c ->
+                        while (c.moveToNext()) {
+                            val favoriteId = c.getLong(0)
+                            db.execSQL(
+                                "UPDATE `favorites` SET `position` = ? WHERE `id` = ?",
+                                arrayOf<Any>(index, favoriteId),
+                            )
+                            index++
+                        }
+                    }
+                }
+            }
+
         fun getInstance(context: Context): GlideDatabase =
             instance
                 ?: synchronized(this) {
@@ -82,7 +117,7 @@ abstract class GlideDatabase : RoomDatabase() {
                                 GlideDatabase::class.java,
                                 "glide_browser.db",
                             )
-                            .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                             .build()
                             .also { instance = it }
                 }

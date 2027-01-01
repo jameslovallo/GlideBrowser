@@ -80,13 +80,10 @@
     <string name="settings_section_filter_lists">Filter lists</string>
     <string name="settings_last_updated">Last updated</string>
     <string name="settings_last_updated_never">Never</string>
-    <string name="settings_rules">Rules loaded</string>
-    <string name="settings_rules_value_fmt">%1$s network, %2$s hiding</string>
     <string name="settings_update_now">Update now</string>
     <string name="settings_updating">Updating…</string>
     <string name="settings_update_failed">Some lists could not update. Glide keeps using the last working rules.</string>
     <string name="settings_auto_update">Automatic updates</string>
-    <string name="settings_auto_update_desc">Downloads the latest filter lists on a schedule.</string>
     <string name="settings_update_schedule">Update schedule</string>
     <string name="settings_interval_6h">Every 6 hours</string>
     <string name="settings_interval_12h">Every 12 hours</string>
@@ -111,8 +108,6 @@
     <string name="favorites_folder_name_label">Folder name</string>
     <string name="favorites_folder_count_fmt">%1$d</string>
     <string name="favorites_folder_empty">No favorites in this folder yet</string>
-    <string name="favorites_section_folders">Folders</string>
-    <string name="favorites_section_ungrouped">Top level</string>
     <string name="favorites_move_to_folder">Move to folder</string>
     <string name="favorites_top_level_option">Top level (no folder)</string>
     <string name="favorites_move_up">Move up</string>

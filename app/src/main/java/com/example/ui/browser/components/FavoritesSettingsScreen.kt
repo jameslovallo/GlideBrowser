@@ -99,6 +99,7 @@ import androidx.compose.ui.zIndex
 import com.example.R
 import com.example.data.FavoriteEntity
 import com.example.data.FavoriteFolderEntity
+import com.example.data.TopLevelFavoriteItem
 import com.example.web.UrlUtils
 
 /**
@@ -117,7 +118,7 @@ internal fun FavoritesSettingsScreen(
     onCreateFolder: (name: String) -> Unit,
     onRenameFolder: (folderId: String, newName: String) -> Unit,
     onDeleteFolder: (folderId: String) -> Unit,
-    onReorderFolders: (orderedIds: List<String>) -> Unit,
+    onReorderTopLevel: (items: List<TopLevelFavoriteItem>) -> Unit,
     onMoveFavoriteToFolder: (favoriteId: Long, folderId: String?) -> Unit,
     onCreateFolderAndMoveFavorite: (folderName: String, favoriteId: Long) -> Unit,
     modifier: Modifier = Modifier,
@@ -142,17 +143,98 @@ internal fun FavoritesSettingsScreen(
             favorites.filter { it.folderId in validFolderIds }.groupBy { it.folderId.orEmpty() }
         }
 
-    // Track folder drag state across the folder cards list.
+    // Folders and top-level favorites form one list in their shared position order.
+    val topLevelEntries =
+        remember(folders, rootFavorites) {
+            val folderEntries = folders.map { TopLevelEntry.Folder(it) }
+            val favoriteEntries = rootFavorites.map { TopLevelEntry.Favorite(it) }
+            (folderEntries + favoriteEntries).sortedWith(
+                compareBy<TopLevelEntry> { it.position }
+                    .thenBy { if (it is TopLevelEntry.Folder) 0 else 1 }
+            )
+        }
+
+    // Track drag state across the combined folders and favorites list.
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
-    val defaultFolderRowPx = with(density) { 80.dp.toPx() }
-    var orderedFolderIds by remember(folders) { mutableStateOf(folders.map { it.id }) }
-    var draggingFolderId by remember { mutableStateOf<String?>(null) }
-    var draggingFolderOffsetY by remember { mutableFloatStateOf(0f) }
-    val folderHeights = remember { mutableStateMapOf<String, Int>() }
-    val foldersById = remember(folders) { folders.associateBy { it.id } }
-    val latestOrderedFolderIds by rememberUpdatedState(orderedFolderIds)
-    val latestOnReorderFolders by rememberUpdatedState(onReorderFolders)
+    val defaultRowPx = with(density) { 80.dp.toPx() }
+    var orderedTopKeys by remember { mutableStateOf(topLevelEntries.map { it.key }) }
+    LaunchedEffect(topLevelEntries) {
+        orderedTopKeys = topLevelEntries.map { it.key }
+    }
+    val topEntriesByKey = remember(topLevelEntries) { topLevelEntries.associateBy { it.key } }
+    var draggingTopKey by remember { mutableStateOf<String?>(null) }
+    var draggingTopOffsetY by remember { mutableFloatStateOf(0f) }
+    val topHeights = remember { mutableStateMapOf<String, Int>() }
+    val latestOrderedTopKeys by rememberUpdatedState(orderedTopKeys)
+    val latestTopEntriesByKey by rememberUpdatedState(topEntriesByKey)
+    val latestOnReorderTopLevel by rememberUpdatedState(onReorderTopLevel)
+
+    fun persistTopOrder(keys: List<String>) {
+        val entries = keys.mapNotNull { key -> latestTopEntriesByKey[key] }
+        if (entries.isNotEmpty()) {
+            latestOnReorderTopLevel(entries.map { it.toOrderItem() })
+        }
+    }
+
+    fun topEntryDragModifier(key: String): Modifier =
+        Modifier.pointerInput(key) {
+            detectDragGestures(
+                onDragStart = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    draggingTopKey = key
+                    draggingTopOffsetY = 0f
+                },
+                onDrag = { change, dragAmount ->
+                    change.consume()
+                    draggingTopOffsetY += dragAmount.y
+                    val list = latestOrderedTopKeys.toMutableList()
+                    var idx = list.indexOf(key)
+                    while (idx in 0 until list.lastIndex) {
+                        val neighborKey = list[idx + 1]
+                        val step =
+                            (topHeights[neighborKey]?.toFloat() ?: defaultRowPx)
+                                .coerceAtLeast(1f)
+                        if (draggingTopOffsetY > step * 0.55f) {
+                            list[idx] = neighborKey
+                            list[idx + 1] = key
+                            orderedTopKeys = list.toList()
+                            draggingTopOffsetY -= step
+                            idx++
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        } else {
+                            break
+                        }
+                    }
+                    while (idx > 0) {
+                        val neighborKey = list[idx - 1]
+                        val step =
+                            (topHeights[neighborKey]?.toFloat() ?: defaultRowPx)
+                                .coerceAtLeast(1f)
+                        if (draggingTopOffsetY < -step * 0.55f) {
+                            list[idx] = neighborKey
+                            list[idx - 1] = key
+                            orderedTopKeys = list.toList()
+                            draggingTopOffsetY += step
+                            idx--
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        } else {
+                            break
+                        }
+                    }
+                },
+                onDragEnd = {
+                    draggingTopKey = null
+                    draggingTopOffsetY = 0f
+                    persistTopOrder(latestOrderedTopKeys)
+                },
+                onDragCancel = {
+                    draggingTopKey = null
+                    draggingTopOffsetY = 0f
+                    persistTopOrder(latestOrderedTopKeys)
+                },
+            )
+        }
 
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -261,227 +343,163 @@ internal fun FavoritesSettingsScreen(
                             .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 32.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    if (orderedFolderIds.isNotEmpty()) {
-                        FavoritesSectionHeader(stringResource(R.string.favorites_section_folders))
-                        orderedFolderIds.forEachIndexed { folderIndex, folderId ->
-                            val folder = foldersById[folderId] ?: return@forEachIndexed
-                            val folderItems = favoritesByFolder[folder.id].orEmpty()
-                            val isExpanded = expandedFolders[folder.id] ?: true
-                            val isDraggingThisFolder = draggingFolderId == folder.id
+                    orderedTopKeys.forEachIndexed { entryIndex, entryKey ->
+                        val entry = topEntriesByKey[entryKey] ?: return@forEachIndexed
+                        val isDraggingThis = draggingTopKey == entryKey
+                        val dragModifier = topEntryDragModifier(entryKey)
+                        val canMoveUp = entryIndex > 0
+                        val canMoveDown = entryIndex < orderedTopKeys.lastIndex
+                        val cardColor =
+                            if (isDraggingThis) MaterialTheme.colorScheme.surfaceContainerHighest
+                            else MaterialTheme.colorScheme.surfaceContainerHigh
+                        val cardTonalElevation = if (isDraggingThis) 6.dp else 0.dp
+                        val cardShadowElevation = if (isDraggingThis) 8.dp else 0.dp
+                        val entryModifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .zIndex(if (isDraggingThis) 1f else 0f)
+                                .graphicsLayer {
+                                    translationY =
+                                        if (isDraggingThis) draggingTopOffsetY else 0f
+                                }
+                                .onSizeChanged { topHeights[entryKey] = it.height }
 
-                            key(folder.id) {
-                                Surface(
-                                    shape = RoundedCornerShape(20.dp),
-                                    color =
-                                        if (isDraggingThisFolder) {
-                                            MaterialTheme.colorScheme.surfaceContainerHighest
-                                        } else {
-                                            MaterialTheme.colorScheme.surfaceContainerHigh
-                                        },
-                                    tonalElevation = if (isDraggingThisFolder) 6.dp else 0.dp,
-                                    shadowElevation = if (isDraggingThisFolder) 8.dp else 0.dp,
-                                    modifier =
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .zIndex(if (isDraggingThisFolder) 1f else 0f)
-                                            .graphicsLayer {
-                                                translationY =
-                                                    if (isDraggingThisFolder) draggingFolderOffsetY
-                                                    else 0f
-                                            }
-                                            .onSizeChanged { folderHeights[folder.id] = it.height },
-                                ) {
-                                    Column(modifier = Modifier.padding(vertical = 2.dp)) {
-                                        FolderHeaderRow(
-                                            folder = folder,
-                                            itemCount = folderItems.size,
-                                            isExpanded = isExpanded,
-                                            canMoveUp = folderIndex > 0,
-                                            canMoveDown = folderIndex < orderedFolderIds.lastIndex,
-                                            showDragHandle = orderedFolderIds.size > 1,
-                                            onToggleExpand = {
-                                                expandedFolders[folder.id] = !isExpanded
-                                            },
-                                            onRename = { folderToRename = folder },
-                                            onMoveUp = {
-                                                if (folderIndex > 0) {
-                                                    val next = orderedFolderIds.toMutableList()
-                                                    val tmp = next[folderIndex - 1]
-                                                    next[folderIndex - 1] = next[folderIndex]
-                                                    next[folderIndex] = tmp
-                                                    orderedFolderIds = next
-                                                    onReorderFolders(next)
-                                                }
-                                            },
-                                            onMoveDown = {
-                                                if (folderIndex < orderedFolderIds.lastIndex) {
-                                                    val next = orderedFolderIds.toMutableList()
-                                                    val tmp = next[folderIndex + 1]
-                                                    next[folderIndex + 1] = next[folderIndex]
-                                                    next[folderIndex] = tmp
-                                                    orderedFolderIds = next
-                                                    onReorderFolders(next)
-                                                }
-                                            },
-                                            onDelete = {
-                                                if (folderItems.isEmpty()) {
-                                                    onDeleteFolder(folder.id)
-                                                } else {
-                                                    folderToDelete = folder
-                                                }
-                                            },
-                                            dragModifier =
-                                                Modifier.pointerInput(folder.id) {
-                                                    detectDragGestures(
-                                                        onDragStart = {
-                                                            haptic.performHapticFeedback(
-                                                                HapticFeedbackType.LongPress
-                                                            )
-                                                            draggingFolderId = folder.id
-                                                            draggingFolderOffsetY = 0f
-                                                        },
-                                                        onDrag = { change, dragAmount ->
-                                                            change.consume()
-                                                            draggingFolderOffsetY += dragAmount.y
-                                                            val list =
-                                                                latestOrderedFolderIds.toMutableList()
-                                                            var idx = list.indexOf(folder.id)
-                                                            while (idx in 0 until list.lastIndex) {
-                                                                val neighborId = list[idx + 1]
-                                                                val step =
-                                                                    (folderHeights[neighborId]
-                                                                            ?.toFloat()
-                                                                            ?: defaultFolderRowPx)
-                                                                        .coerceAtLeast(1f)
-                                                                if (draggingFolderOffsetY > step * 0.55f) {
-                                                                    list[idx] = neighborId
-                                                                    list[idx + 1] = folder.id
-                                                                    orderedFolderIds = list.toList()
-                                                                    draggingFolderOffsetY -= step
-                                                                    idx++
-                                                                    haptic.performHapticFeedback(
-                                                                        HapticFeedbackType.TextHandleMove
-                                                                    )
-                                                                } else {
-                                                                    break
-                                                                }
-                                                            }
-                                                            while (idx > 0) {
-                                                                val neighborId = list[idx - 1]
-                                                                val step =
-                                                                    (folderHeights[neighborId]
-                                                                            ?.toFloat()
-                                                                            ?: defaultFolderRowPx)
-                                                                        .coerceAtLeast(1f)
-                                                                if (draggingFolderOffsetY < -step * 0.55f) {
-                                                                    list[idx] = neighborId
-                                                                    list[idx - 1] = folder.id
-                                                                    orderedFolderIds = list.toList()
-                                                                    draggingFolderOffsetY += step
-                                                                    idx--
-                                                                    haptic.performHapticFeedback(
-                                                                        HapticFeedbackType.TextHandleMove
-                                                                    )
-                                                                } else {
-                                                                    break
-                                                                }
-                                                            }
-                                                        },
-                                                        onDragEnd = {
-                                                            val finalOrder = latestOrderedFolderIds
-                                                            draggingFolderId = null
-                                                            draggingFolderOffsetY = 0f
-                                                            latestOnReorderFolders(finalOrder)
-                                                        },
-                                                        onDragCancel = {
-                                                            val finalOrder = latestOrderedFolderIds
-                                                            draggingFolderId = null
-                                                            draggingFolderOffsetY = 0f
-                                                            latestOnReorderFolders(finalOrder)
-                                                        },
-                                                    )
+                        fun moveEntry(delta: Int) {
+                            val idx = orderedTopKeys.indexOf(entryKey)
+                            val target = idx + delta
+                            if (idx >= 0 && target in orderedTopKeys.indices) {
+                                val next = orderedTopKeys.toMutableList()
+                                val tmp = next[target]
+                                next[target] = next[idx]
+                                next[idx] = tmp
+                                orderedTopKeys = next
+                                persistTopOrder(next)
+                            }
+                        }
+
+                        key(entryKey) {
+                            when (entry) {
+                                is TopLevelEntry.Folder -> {
+                                    val folder = entry.folder
+                                    val folderItems = favoritesByFolder[folder.id].orEmpty()
+                                    val isExpanded = expandedFolders[folder.id] ?: true
+                                    Surface(
+                                        shape = RoundedCornerShape(20.dp),
+                                        color = cardColor,
+                                        tonalElevation = cardTonalElevation,
+                                        shadowElevation = cardShadowElevation,
+                                        modifier = entryModifier,
+                                    ) {
+                                        Column(modifier = Modifier.padding(vertical = 2.dp)) {
+                                            FolderHeaderRow(
+                                                folder = folder,
+                                                itemCount = folderItems.size,
+                                                isExpanded = isExpanded,
+                                                canMoveUp = canMoveUp,
+                                                canMoveDown = canMoveDown,
+                                                showDragHandle = orderedTopKeys.size > 1,
+                                                onToggleExpand = {
+                                                    expandedFolders[folder.id] = !isExpanded
                                                 },
-                                        )
+                                                onRename = { folderToRename = folder },
+                                                onMoveUp = { moveEntry(-1) },
+                                                onMoveDown = { moveEntry(1) },
+                                                onDelete = {
+                                                    if (folderItems.isEmpty()) {
+                                                        onDeleteFolder(folder.id)
+                                                    } else {
+                                                        folderToDelete = folder
+                                                    }
+                                                },
+                                                dragModifier = dragModifier,
+                                            )
 
-                                        AnimatedVisibility(
-                                            visible = isExpanded,
-                                            enter = expandVertically() + fadeIn(),
-                                            exit = shrinkVertically() + fadeOut(),
-                                        ) {
-                                            if (folderItems.isEmpty()) {
-                                                Column {
-                                                    HorizontalDivider(
-                                                        modifier =
-                                                            Modifier.padding(horizontal = 16.dp),
-                                                        color =
-                                                            MaterialTheme.colorScheme.outlineVariant
-                                                                .copy(alpha = 0.35f),
-                                                    )
-                                                    Text(
-                                                        text =
-                                                            stringResource(
-                                                                R.string.favorites_folder_empty
-                                                            ),
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color =
-                                                            MaterialTheme.colorScheme
-                                                                .onSurfaceVariant,
-                                                        modifier =
-                                                            Modifier.padding(
-                                                                start = 56.dp,
-                                                                end = 16.dp,
-                                                                top = 12.dp,
-                                                                bottom = 14.dp,
-                                                            ),
-                                                    )
-                                                }
-                                            } else {
-                                                Column {
-                                                    HorizontalDivider(
-                                                        modifier =
-                                                            Modifier.padding(horizontal = 16.dp),
-                                                        color =
-                                                            MaterialTheme.colorScheme.outlineVariant
-                                                                .copy(alpha = 0.35f),
-                                                    )
-                                                    ReorderableFavoritesList(
-                                                        items = folderItems,
-                                                        favoriteIcons = favoriteIcons,
-                                                        indented = true,
-                                                        onRename = { favoriteToRename = it },
-                                                        onMoveToFolder = { favoriteToMove = it },
-                                                        onRemove = { onRemoveFavorite(it.url) },
-                                                        onReorder = onReorderFavorites,
-                                                    )
+                                            AnimatedVisibility(
+                                                visible = isExpanded,
+                                                enter = expandVertically() + fadeIn(),
+                                                exit = shrinkVertically() + fadeOut(),
+                                            ) {
+                                                if (folderItems.isEmpty()) {
+                                                    Column {
+                                                        HorizontalDivider(
+                                                            modifier =
+                                                                Modifier.padding(horizontal = 16.dp),
+                                                            color =
+                                                                MaterialTheme.colorScheme
+                                                                    .outlineVariant
+                                                                    .copy(alpha = 0.35f),
+                                                        )
+                                                        Text(
+                                                            text =
+                                                                stringResource(
+                                                                    R.string.favorites_folder_empty
+                                                                ),
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color =
+                                                                MaterialTheme.colorScheme
+                                                                    .onSurfaceVariant,
+                                                            modifier =
+                                                                Modifier.padding(
+                                                                    start = 56.dp,
+                                                                    end = 16.dp,
+                                                                    top = 12.dp,
+                                                                    bottom = 14.dp,
+                                                                ),
+                                                        )
+                                                    }
+                                                } else {
+                                                    Column {
+                                                        HorizontalDivider(
+                                                            modifier =
+                                                                Modifier.padding(horizontal = 16.dp),
+                                                            color =
+                                                                MaterialTheme.colorScheme
+                                                                    .outlineVariant
+                                                                    .copy(alpha = 0.35f),
+                                                        )
+                                                        ReorderableFavoritesList(
+                                                            items = folderItems,
+                                                            favoriteIcons = favoriteIcons,
+                                                            indented = true,
+                                                            onRename = { favoriteToRename = it },
+                                                            onMoveToFolder = { favoriteToMove = it },
+                                                            onRemove = { onRemoveFavorite(it.url) },
+                                                            onReorder = onReorderFavorites,
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
                                     }
                                 }
+                                is TopLevelEntry.Favorite -> {
+                                    val favorite = entry.favorite
+                                    Surface(
+                                        shape = RoundedCornerShape(20.dp),
+                                        color = cardColor,
+                                        tonalElevation = cardTonalElevation,
+                                        shadowElevation = cardShadowElevation,
+                                        modifier = entryModifier,
+                                    ) {
+                                        FavoriteOrganizerRow(
+                                            favorite = favorite,
+                                            iconBitmap = favoriteIcons[favorite.url],
+                                            indented = false,
+                                            isDragging = isDraggingThis,
+                                            dragOffsetY = 0f,
+                                            showDragHandle = orderedTopKeys.size > 1,
+                                            canMoveUp = canMoveUp,
+                                            canMoveDown = canMoveDown,
+                                            onRename = { favoriteToRename = favorite },
+                                            onMoveToFolder = { favoriteToMove = favorite },
+                                            onMoveUp = { moveEntry(-1) },
+                                            onMoveDown = { moveEntry(1) },
+                                            onRemove = { onRemoveFavorite(favorite.url) },
+                                            dragModifier = dragModifier,
+                                        )
+                                    }
+                                }
                             }
-                        }
-                    }
-
-                    if (rootFavorites.isNotEmpty()) {
-                        if (orderedFolderIds.isNotEmpty()) {
-                            FavoritesSectionHeader(
-                                stringResource(R.string.favorites_section_ungrouped)
-                            )
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            ReorderableFavoritesList(
-                                items = rootFavorites,
-                                favoriteIcons = favoriteIcons,
-                                indented = false,
-                                onRename = { favoriteToRename = it },
-                                onMoveToFolder = { favoriteToMove = it },
-                                onRemove = { onRemoveFavorite(it.url) },
-                                onReorder = onReorderFavorites,
-                            )
                         }
                     }
                 }
@@ -591,15 +609,27 @@ internal fun FavoritesSettingsScreen(
     }
 }
 
-@Composable
-private fun FavoritesSectionHeader(title: String) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 4.dp, top = 4.dp),
-    )
+/** One row in the combined list of folders and top-level favorites. */
+private sealed interface TopLevelEntry {
+    val key: String
+    val position: Int
+
+    data class Folder(val folder: FavoriteFolderEntity) : TopLevelEntry {
+        override val key: String = "folder:${folder.id}"
+        override val position: Int get() = folder.position
+    }
+
+    data class Favorite(val favorite: FavoriteEntity) : TopLevelEntry {
+        override val key: String = "favorite:${favorite.id}"
+        override val position: Int get() = favorite.position
+    }
 }
+
+private fun TopLevelEntry.toOrderItem(): TopLevelFavoriteItem =
+    when (this) {
+        is TopLevelEntry.Folder -> TopLevelFavoriteItem.Folder(folder.id)
+        is TopLevelEntry.Favorite -> TopLevelFavoriteItem.Favorite(favorite.id)
+    }
 
 @Composable
 private fun FolderHeaderRow(

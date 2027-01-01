@@ -27,7 +27,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
-import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Share
@@ -74,7 +73,6 @@ fun BrowserBottomSheetOverlay(
     onToggleFavorite: (String) -> Unit,
     onShare: (BrowserTab) -> Unit,
     onOpenReadingMode: (String) -> Unit,
-    onCloseTab: (String) -> Unit,
     onOpenSiteSettings: (String) -> Unit,
     onBackToTabActions: (String) -> Unit,
     onSetSitePermission: (String, SitePermission, Boolean) -> Unit,
@@ -161,7 +159,8 @@ fun BrowserBottomSheetOverlay(
                             modifier = Modifier.padding(horizontal = 20.dp),
                         )
 
-                        // Flat icon button toolbar: Back, Forward, Favorite, Reading Mode, Share, Close Tab.
+                        // Flat icon button toolbar: Back, Forward, Favorite, Reading Mode, Share.
+                        // Closing the tab uses the dock's destructive action button above.
                         val isSaved = favoriteUrls.contains(actionsTab.url)
                         Row(
                             modifier =
@@ -216,14 +215,6 @@ fun BrowserBottomSheetOverlay(
                                 enabled = !actionsTab.isNewTab,
                                 onClick = { onShare(actionsTab) },
                                 testTag = "sheet_action_share",
-                                modifier = Modifier.weight(1f),
-                            )
-                            FlatToolbarIconButton(
-                                icon = Icons.Rounded.DeleteOutline,
-                                contentDescription = stringResource(R.string.action_close_tab),
-                                enabled = true,
-                                onClick = { onCloseTab(actionsTab.id) },
-                                testTag = "sheet_close_tab_button",
                                 modifier = Modifier.weight(1f),
                             )
                         }

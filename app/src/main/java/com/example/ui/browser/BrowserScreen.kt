@@ -420,7 +420,6 @@ fun BrowserScreen(
                     context.startActivity(Intent.createChooser(sendIntent, shareChooserTitle))
                 },
                 onOpenReadingMode = viewModel::requestReadingMode,
-                onCloseTab = viewModel::closeTab,
                 onOpenSiteSettings = viewModel::openSiteSettings,
                 onBackToTabActions = viewModel::openTabActions,
                 onSetSitePermission = viewModel::setSitePermission,
@@ -444,6 +443,8 @@ fun BrowserScreen(
             // Floating Tab Capsule / URL Bar + Plus/Close Button rendered ABOVE the scrim and tab sheet.
             if (uiState.isInitialized) {
                 val urlSheet = uiState.activeSheet as? ActiveSheet.NewTabUrl
+                val tabActionsTabId =
+                    (uiState.activeSheet as? ActiveSheet.TabActions)?.tabId
                 FloatingTabCapsuleDock(
                     tabs = tabs,
                     activeTabId = uiState.activeTabId.orEmpty(),
@@ -457,6 +458,7 @@ fun BrowserScreen(
                     isSheetOpen =
                         uiState.activeSheet is ActiveSheet.TabActions ||
                             uiState.activeSheet is ActiveSheet.SiteSettings,
+                    isTabActionsOpen = tabActionsTabId != null,
                     urlInitialText = urlSheet?.initialText.orEmpty(),
                     onTabClick = viewModel::selectTab,
                     onTabLongPress = viewModel::openUrlForTab,
@@ -492,6 +494,7 @@ fun BrowserScreen(
                     },
                     onPlusButtonClick = viewModel::toggleUrlSheet,
                     onPlusButtonLongClick = viewModel::openSettings,
+                    onCloseActionTab = { tabActionsTabId?.let(viewModel::closeTab) },
                     onSubmitAddress = { raw -> viewModel.submitAddress(raw) },
                     onOpenFavorite = { fav -> viewModel.openFavorite(fav.url, fav.title) },
                     onRenameFavorite = viewModel::renameFavorite,
@@ -535,7 +538,7 @@ fun BrowserScreen(
                         onCreateFavoriteFolder = viewModel::createFavoriteFolder,
                         onRenameFavoriteFolder = viewModel::renameFavoriteFolder,
                         onDeleteFavoriteFolder = viewModel::deleteFavoriteFolder,
-                        onReorderFavoriteFolders = viewModel::reorderFavoriteFolders,
+                        onReorderTopLevel = viewModel::reorderTopLevelFavorites,
                         onMoveFavoriteToFolder = viewModel::moveFavoriteToFolder,
                         onCreateFolderAndMoveFavorite = viewModel::createFolderAndMoveFavorite,
                     )

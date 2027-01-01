@@ -15,6 +15,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -78,9 +79,9 @@ import com.example.adblock.AdBlockUiState
 import com.example.adblock.DEFAULT_FILTER_SOURCES
 import com.example.data.FavoriteEntity
 import com.example.data.FavoriteFolderEntity
+import com.example.data.TopLevelFavoriteItem
 import com.example.ui.theme.GlideMotion
 import java.text.DateFormat
-import java.text.NumberFormat
 import java.util.Date
 
 /** Full-screen settings page opened by tapping and holding the new tab button. */
@@ -106,7 +107,7 @@ internal fun SettingsPage(
     onCreateFavoriteFolder: (name: String) -> Unit,
     onRenameFavoriteFolder: (folderId: String, newName: String) -> Unit,
     onDeleteFavoriteFolder: (folderId: String) -> Unit,
-    onReorderFavoriteFolders: (orderedIds: List<String>) -> Unit,
+    onReorderTopLevel: (items: List<TopLevelFavoriteItem>) -> Unit,
     onMoveFavoriteToFolder: (favoriteId: Long, folderId: String?) -> Unit,
     onCreateFolderAndMoveFavorite: (folderName: String, favoriteId: Long) -> Unit,
     modifier: Modifier = Modifier,
@@ -147,7 +148,7 @@ internal fun SettingsPage(
                 onCreateFolder = onCreateFavoriteFolder,
                 onRenameFolder = onRenameFavoriteFolder,
                 onDeleteFolder = onDeleteFavoriteFolder,
-                onReorderFolders = onReorderFavoriteFolders,
+                onReorderTopLevel = onReorderTopLevel,
                 onMoveFavoriteToFolder = onMoveFavoriteToFolder,
                 onCreateFolderAndMoveFavorite = onCreateFolderAndMoveFavorite,
             )
@@ -417,29 +418,35 @@ private fun FilterListsCard(
                     .format(Date(state.lastUpdatedMillis))
             }
         }
-    val numberFormat = remember { NumberFormat.getIntegerInstance() }
-    val rulesText =
-        stringResource(
-            R.string.settings_rules_value_fmt,
-            numberFormat.format(state.networkRuleCount),
-            numberFormat.format(state.cosmeticRuleCount),
-        )
-
     SettingsCard {
-        InfoRow(label = stringResource(R.string.settings_last_updated), value = lastUpdatedText)
-        SettingsDivider()
-        InfoRow(label = stringResource(R.string.settings_rules), value = rulesText)
-        SettingsDivider()
-
-        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.settings_last_updated),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = lastUpdatedText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             FilledTonalButton(
                 onClick = onUpdateNow,
                 enabled = !state.isUpdating,
                 shape = CircleShape,
+                contentPadding = PaddingValues(horizontal = 14.dp),
                 modifier =
                     Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
+                        .height(40.dp)
                         .testTag("settings_update_now_button"),
             ) {
                 if (state.isUpdating) {
@@ -448,33 +455,31 @@ private fun FilterListsCard(
                         strokeWidth = 2.dp,
                         color = LocalContentColor.current,
                     )
-                    Spacer(modifier = Modifier.width(10.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(text = stringResource(R.string.settings_updating))
                 } else {
                     Icon(
                         imageVector = Icons.Rounded.Download,
                         contentDescription = null,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(18.dp),
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
                     Text(text = stringResource(R.string.settings_update_now))
                 }
             }
-            if (state.lastUpdateHadErrors) {
-                Text(
-                    text = stringResource(R.string.settings_update_failed),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp),
-                )
-            }
         }
-
+        if (state.lastUpdateHadErrors) {
+            Text(
+                text = stringResource(R.string.settings_update_failed),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+            )
+        }
         SettingsDivider()
         SettingsToggleRow(
             icon = Icons.Rounded.Schedule,
             title = stringResource(R.string.settings_auto_update),
-            description = stringResource(R.string.settings_auto_update_desc),
             checked = state.autoUpdateEnabled,
             onCheckedChange = onAutoUpdateChange,
             testTag = "settings_auto_update_toggle",
@@ -665,7 +670,7 @@ private fun SettingsDivider() {
 private fun SettingsToggleRow(
     icon: ImageVector,
     title: String,
-    description: String,
+    description: String? = null,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     testTag: String,
@@ -698,33 +703,14 @@ private fun SettingsToggleRow(
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurface,
             )
-            Text(
-                text = description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (description != null) {
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
         Switch(checked = checked, onCheckedChange = null)
-    }
-}
-
-@Composable
-private fun InfoRow(label: String, value: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f),
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }

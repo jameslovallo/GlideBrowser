@@ -4,6 +4,13 @@ import com.example.web.UrlUtils
 import kotlinx.coroutines.flow.Flow
 import java.util.UUID
 
+/** One entry in the shared top-level ordering of folders and ungrouped favorites. */
+sealed interface TopLevelFavoriteItem {
+    data class Folder(val id: String) : TopLevelFavoriteItem
+
+    data class Favorite(val id: Long) : TopLevelFavoriteItem
+}
+
 class FavoritesRepository(private val favoriteDao: FavoriteDao) {
     val favorites: Flow<List<FavoriteEntity>> = favoriteDao.observeAll()
     val favoriteFolders: Flow<List<FavoriteFolderEntity>> = favoriteDao.observeAllFolders()
@@ -17,7 +24,7 @@ class FavoritesRepository(private val favoriteDao: FavoriteDao) {
             false
         } else {
             val safeTitle = title.trim().ifEmpty { UrlUtils.extractDomain(cleanUrl) }
-            val nextPosition = (favoriteDao.getMinRootPosition() ?: 1) - 1
+            val nextPosition = (minTopLevelPosition() ?: 1) - 1
             favoriteDao.insert(
                 FavoriteEntity(
                     url = cleanUrl,
@@ -57,7 +64,7 @@ class FavoritesRepository(private val favoriteDao: FavoriteDao) {
         val cleanName = name.trim()
         if (cleanName.isEmpty()) return null
         val id = "folder_${UUID.randomUUID()}"
-        val nextPos = (favoriteDao.getMaxFolderPosition() ?: -1) + 1
+        val nextPos = (maxTopLevelPosition() ?: -1) + 1
         favoriteDao.insertFolder(
             FavoriteFolderEntity(
                 id = id,
@@ -79,15 +86,40 @@ class FavoritesRepository(private val favoriteDao: FavoriteDao) {
         favoriteDao.deleteFolderAndKeepFavorites(folderId)
     }
 
-    suspend fun reorderFolders(orderedIds: List<String>) {
-        if (orderedIds.isEmpty()) return
-        favoriteDao.reorderFolders(orderedIds)
+    suspend fun reorderTopLevel(items: List<TopLevelFavoriteItem>) {
+        if (items.isEmpty()) return
+        val folderPositions = mutableListOf<Pair<String, Int>>()
+        val favoritePositions = mutableListOf<Pair<Long, Int>>()
+        items.forEachIndexed { index, item ->
+            when (item) {
+                is TopLevelFavoriteItem.Folder -> folderPositions.add(item.id to index)
+                is TopLevelFavoriteItem.Favorite -> favoritePositions.add(item.id to index)
+            }
+        }
+        favoriteDao.reorderTopLevel(folderPositions, favoritePositions)
     }
 
     suspend fun moveFavoriteToFolder(favoriteId: Long, folderId: String?) {
-        val nextPos = (favoriteDao.getMaxFavoritePositionInFolder(folderId) ?: -1) + 1
+        val nextPos =
+            if (folderId == null) {
+                (maxTopLevelPosition() ?: -1) + 1
+            } else {
+                (favoriteDao.getMaxFavoritePositionInFolder(folderId) ?: -1) + 1
+            }
         favoriteDao.moveFavorite(favoriteId, folderId, nextPos)
     }
+
+    private suspend fun minTopLevelPosition(): Int? =
+        listOfNotNull(
+            favoriteDao.getMinFolderPosition(),
+            favoriteDao.getMinRootPosition(),
+        ).minOrNull()
+
+    private suspend fun maxTopLevelPosition(): Int? =
+        listOfNotNull(
+            favoriteDao.getMaxFolderPosition(),
+            favoriteDao.getMaxFavoritePositionInFolder(null),
+        ).maxOrNull()
 
     suspend fun createFolderAndMoveFavorite(folderName: String, favoriteId: Long): String? {
         val folderId = createFolder(folderName) ?: return null

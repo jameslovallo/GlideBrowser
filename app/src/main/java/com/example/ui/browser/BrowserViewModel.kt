@@ -16,6 +16,7 @@ import com.example.data.OpenTabsRepository
 import com.example.data.SitePermission
 import com.example.data.SitePermissions
 import com.example.data.SiteSettingsStore
+import com.example.data.TopLevelFavoriteItem
 import com.example.web.MediaStreamCandidate
 import com.example.web.MediaStreamDetector
 import com.example.web.MediaStreamKind
@@ -682,18 +683,33 @@ class BrowserViewModel(
         }
     }
 
-    fun reorderFavoriteFolders(orderedIds: List<String>) {
-        if (orderedIds.isEmpty()) return
-        val orderMap = orderedIds.withIndex().associate { (idx, id) -> id to idx }
+    fun reorderTopLevelFavorites(items: List<TopLevelFavoriteItem>) {
+        if (items.isEmpty()) return
+        val folderPositions =
+            items.withIndex()
+                .filter { it.value is TopLevelFavoriteItem.Folder }
+                .associate { (index, item) -> (item as TopLevelFavoriteItem.Folder).id to index }
+        val favoritePositions =
+            items.withIndex()
+                .filter { it.value is TopLevelFavoriteItem.Favorite }
+                .associate { (index, item) -> (item as TopLevelFavoriteItem.Favorite).id to index }
         _uiState.update { state ->
-            val updated =
+            val updatedFolders =
                 state.favoriteFolders
-                    .map { folder -> orderMap[folder.id]?.let { folder.copy(position = it) } ?: folder }
+                    .map { folder ->
+                        folderPositions[folder.id]?.let { folder.copy(position = it) } ?: folder
+                    }
                     .sortedWith(compareBy({ it.position }, { it.createdAt }))
-            state.copy(favoriteFolders = updated)
+            val updatedFavorites =
+                state.favorites
+                    .map { fav ->
+                        favoritePositions[fav.id]?.let { fav.copy(position = it) } ?: fav
+                    }
+                    .sortedWith(compareBy({ it.position }, { -it.createdAt }))
+            state.copy(favoriteFolders = updatedFolders, favorites = updatedFavorites)
         }
         viewModelScope.launch {
-            favoritesRepository.reorderFolders(orderedIds)
+            favoritesRepository.reorderTopLevel(items)
         }
     }
 

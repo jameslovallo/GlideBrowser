@@ -24,6 +24,12 @@ interface FavoriteDao {
     @Query("SELECT MIN(position) FROM favorites WHERE folderId IS NULL")
     suspend fun getMinRootPosition(): Int?
 
+    @Query("SELECT MIN(position) FROM favorite_folders")
+    suspend fun getMinFolderPosition(): Int?
+
+    @Query("SELECT id FROM favorites WHERE folderId = :folderId ORDER BY position ASC, createdAt DESC")
+    suspend fun getFavoriteIdsInFolder(folderId: String): List<Long>
+
     @Query("SELECT MAX(position) FROM favorites WHERE folderId IS :folderId")
     suspend fun getMaxFavoritePositionInFolder(folderId: String?): Int?
 
@@ -48,9 +54,6 @@ interface FavoriteDao {
     @Query("UPDATE favorites SET folderId = :folderId, position = :position WHERE id = :id")
     suspend fun moveFavorite(id: Long, folderId: String?, position: Int)
 
-    @Query("UPDATE favorites SET folderId = NULL WHERE folderId = :folderId")
-    suspend fun detachFavoritesFromFolder(folderId: String)
-
     @Query("UPDATE favorite_folders SET name = :name WHERE id = :id")
     suspend fun updateFolderName(id: String, name: String)
 
@@ -70,16 +73,30 @@ interface FavoriteDao {
         }
     }
 
+    /**
+     * Persists one shared ordering across folders and top-level favorites, so both lists can
+     * be rearranged together. Positions are the combined index of each item.
+     */
     @Transaction
-    suspend fun reorderFolders(orderedIds: List<String>) {
-        orderedIds.forEachIndexed { index, id ->
-            updateFolderPosition(id, index)
-        }
+    suspend fun reorderTopLevel(
+        folderPositions: List<Pair<String, Int>>,
+        favoritePositions: List<Pair<Long, Int>>,
+    ) {
+        folderPositions.forEach { (id, position) -> updateFolderPosition(id, position) }
+        favoritePositions.forEach { (id, position) -> updateFavoritePosition(id, position) }
     }
 
     @Transaction
     suspend fun deleteFolderAndKeepFavorites(folderId: String) {
-        detachFavoritesFromFolder(folderId)
+        // Detached favorites join the end of the shared top-level order.
+        val nextStart =
+            maxOf(
+                getMaxFolderPosition() ?: -1,
+                getMaxFavoritePositionInFolder(null) ?: -1,
+            ) + 1
+        getFavoriteIdsInFolder(folderId).forEachIndexed { index, id ->
+            moveFavorite(id, null, nextStart + index)
+        }
         deleteFolderById(folderId)
     }
 }

@@ -10,7 +10,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -33,11 +35,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -129,9 +131,10 @@ object GlideChromeMetrics {
 }
 
 /**
- * Floating bottom dock containing the tab capsule and Plus/Close button.
- * When the new tab modal opens, the capsule morphs directly into the URL bar
- * and both the URL bar and Close button ride up together directly over the keyboard.
+ * Bottom navigation dock containing the tab capsule and Plus/Close button.
+ * When the new tab modal opens, the capsule morphs directly into the URL bar inside the
+ * docked navigation bar, the favorites strip floats above it, and the whole dock rides
+ * up together directly over the keyboard.
  */
 @Composable
 fun FloatingTabCapsuleDock(
@@ -145,6 +148,7 @@ fun FloatingTabCapsuleDock(
     showCapsule: Boolean,
     isUrlSheetOpen: Boolean,
     isSheetOpen: Boolean = false,
+    isTabActionsOpen: Boolean = false,
     urlInitialText: String,
     onTabClick: (String) -> Unit,
     onTabLongPress: (String) -> Unit,
@@ -152,6 +156,7 @@ fun FloatingTabCapsuleDock(
     onCapsuleDragStopped: () -> Unit,
     onPlusButtonClick: () -> Unit,
     onPlusButtonLongClick: () -> Unit,
+    onCloseActionTab: () -> Unit = {},
     onSubmitAddress: (String) -> Unit,
     onOpenFavorite: (FavoriteEntity) -> Unit,
     onRenameFavorite: (url: String, newTitle: String) -> Unit,
@@ -171,7 +176,7 @@ fun FloatingTabCapsuleDock(
 
     val density = LocalDensity.current
     val imeVisible = WindowInsets.ime.getBottom(density) > 0
-    val isToolbarDocked = !isUrlSheetOpen && !isSheetOpen
+    val isToolbarDocked = !isSheetOpen
     val bottomPadding =
         animateDpAsState(
             targetValue =
@@ -256,27 +261,15 @@ fun FloatingTabCapsuleDock(
                     this.alpha = alpha
                     this.translationY = translationY
                 }
-                .background(toolbarBgColor)
                 .testTag("bottom_navigation_toolbar"),
         contentAlignment = Alignment.BottomCenter,
     ) {
-        if (dividerAlpha > 0.01f) {
-            HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = dividerAlpha),
-                modifier = Modifier.align(Alignment.TopCenter),
-            )
-        }
-
         Column(
             modifier =
                 Modifier
                     .fillMaxWidth()
                     .widthIn(max = 600.dp)
-                    .windowInsetsPadding(
-                        if (isUrlSheetOpen) WindowInsets.ime.union(WindowInsets.navigationBars)
-                        else WindowInsets.navigationBars
-                    )
-                    .padding(top = topPadding, bottom = bottomPadding),
+                    .then(if (isUrlSheetOpen) Modifier.imePadding() else Modifier),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
         // Floating favorites strip transitions in sync with the URL bar and Close button.
@@ -287,16 +280,13 @@ fun FloatingTabCapsuleDock(
                 favoriteFolders.firstOrNull { it.id == activeFolderId }
             }
         val stripScrollState = rememberScrollState()
-        LaunchedEffect(activeFolder?.id) {
-            stripScrollState.scrollTo(0)
-        }
-        val visibleFavorites =
-            remember(favorites, activeFolder, validFolderIds) {
-                if (activeFolder == null) {
-                    favorites.filter { it.folderId == null || it.folderId !in validFolderIds }
-                } else {
-                    favorites.filter { it.folderId == activeFolder.id }
-                }
+        val rootFavorites =
+            remember(favorites, validFolderIds) {
+                favorites.filter { it.folderId == null || it.folderId !in validFolderIds }
+            }
+        val favoritesByFolder =
+            remember(favorites, validFolderIds) {
+                favorites.filter { it.folderId in validFolderIds }.groupBy { it.folderId.orEmpty() }
             }
         val showFavoritesStrip =
             isUrlSheetOpen && (favorites.isNotEmpty() || favoriteFolders.isNotEmpty())
@@ -310,59 +300,97 @@ fun FloatingTabCapsuleDock(
                 fadeOut(GlideMotion.spatialFastSpring()) +
                     slideOutVertically(GlideMotion.spatialFastSpring()) { it / 2 },
         ) {
-            AnimatedContent(
-                targetState = activeFolder,
-                transitionSpec = {
-                    fadeIn(GlideMotion.effectsSpring())
-                        .togetherWith(fadeOut(GlideMotion.effectsSpring()))
-                },
-                label = "favoritesFolderStrip",
-            ) { currentFolder ->
-                Row(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(stripScrollState)
-                            .padding(horizontal = GlideChromeMetrics.HorizontalMargin),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (currentFolder != null) {
-                        FolderBackChip(
-                            folderName = currentFolder.name,
-                            onClick = { activeFolderId = null },
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(stripScrollState)
+                        .padding(horizontal = GlideChromeMetrics.HorizontalMargin),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                // Folder pills stay in place: the active pill morphs its folder icon into a
+                // back arrow instead of being replaced by a separate back chip.
+                favoriteFolders.forEach { folder ->
+                    val isActive = activeFolder?.id == folder.id
+                    FolderChip(
+                        folder = folder,
+                        itemCount = favoritesByFolder[folder.id]?.size ?: 0,
+                        isActive = isActive,
+                        onClick = { activeFolderId = if (isActive) null else folder.id },
+                    )
+                }
+                // Bookmarks slide out to the right when a folder opens or closes; the incoming
+                // set slides in from the left.
+                AnimatedContent(
+                    targetState = activeFolder,
+                    transitionSpec = {
+                        (
+                            fadeIn(GlideMotion.effectsSpring()) +
+                                slideInHorizontally(GlideMotion.spatialFastSpring()) { -it / 3 }
+                        ).togetherWith(
+                            fadeOut(GlideMotion.effectsSpring()) +
+                                slideOutHorizontally(GlideMotion.spatialFastSpring()) { it }
                         )
-                    } else {
-                        favoriteFolders.forEach { folder ->
-                            val count = favorites.count { it.folderId == folder.id }
-                            FolderChip(
-                                folder = folder,
-                                itemCount = count,
-                                onClick = { activeFolderId = folder.id },
-                            )
+                    },
+                    label = "favoritesFolderBookmarks",
+                ) { currentFolder ->
+                    val folderFavorites =
+                        if (currentFolder == null) {
+                            rootFavorites
+                        } else {
+                            favoritesByFolder[currentFolder.id].orEmpty()
                         }
-                    }
-                    visibleFavorites.forEach { fav ->
-                        FavoriteChip(
-                            favorite = fav,
-                            iconBitmap = favoriteIcons[fav.url],
-                            onClick = { onOpenFavorite(fav) },
-                            onRename = { favoriteToRename = fav },
-                            onRemove = { onRemoveFavorite(fav.url) },
-                        )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        folderFavorites.forEach { fav ->
+                            key(fav.url) {
+                                FavoriteChip(
+                                    favorite = fav,
+                                    iconBitmap = favoriteIcons[fav.url],
+                                    onClick = { onOpenFavorite(fav) },
+                                    onRename = { favoriteToRename = fav },
+                                    onRemove = { onRemoveFavorite(fav.url) },
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
 
-        Row(
+        Box(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = GlideChromeMetrics.HorizontalMargin),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(GlideChromeMetrics.GapBetweenCapsuleAndPlus),
+                    .background(toolbarBgColor)
+                    .then(
+                        if (isUrlSheetOpen && imeVisible) Modifier
+                        else Modifier.windowInsetsPadding(WindowInsets.navigationBars)
+                    )
         ) {
-            // Reserve flexible width so the Plus/Close button stays anchored bottom-right when capsule hides.
+            if (dividerAlpha > 0.01f) {
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = dividerAlpha),
+                    modifier = Modifier.align(Alignment.TopCenter),
+                )
+            }
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            start = GlideChromeMetrics.HorizontalMargin,
+                            end = GlideChromeMetrics.HorizontalMargin,
+                            top = topPadding,
+                            bottom = bottomPadding,
+                        ),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(GlideChromeMetrics.GapBetweenCapsuleAndPlus),
+            ) {
+                // Reserve flexible width so the Plus/Close button stays anchored bottom-right when capsule hides.
             Box(modifier = Modifier.weight(1f)) {
                 androidx.compose.animation.AnimatedVisibility(
                     visible = showCapsule || isUrlSheetOpen,
@@ -420,14 +448,18 @@ fun FloatingTabCapsuleDock(
                 }
             }
 
-            // Circular dock action button: plus in tab mode, contextual action while entering an
-            // address (paste when empty, search for queries, globe for URLs).
+            // Circular dock action button: plus in tab mode, destructive close while the tab
+            // menu is open, and a contextual action while entering an address (paste when empty,
+            // search for queries, globe for URLs).
             val trimmedUrlInput = urlFieldValue.text.trim()
             val isUrlInput = trimmedUrlInput.isNotEmpty() && UrlUtils.isUrlInput(trimmedUrlInput)
+            val isDestructive = isTabActionsOpen && !isUrlSheetOpen
             DockActionButton(
                 isUrlMode = isUrlSheetOpen,
+                destructive = isDestructive,
                 icon =
                     when {
+                        isDestructive -> Icons.Rounded.DeleteOutline
                         !isUrlSheetOpen -> Icons.Rounded.Add
                         trimmedUrlInput.isEmpty() -> Icons.Rounded.ContentPaste
                         isUrlInput -> Icons.Rounded.Public
@@ -435,6 +467,7 @@ fun FloatingTabCapsuleDock(
                     },
                 contentDescription =
                     when {
+                        isDestructive -> stringResource(R.string.action_close_tab)
                         !isUrlSheetOpen -> stringResource(R.string.action_new_tab)
                         trimmedUrlInput.isEmpty() ->
                             stringResource(R.string.action_paste_and_go)
@@ -443,7 +476,9 @@ fun FloatingTabCapsuleDock(
                     },
                 interactive = isVisible,
                 onClick = {
-                    if (!isUrlSheetOpen) {
+                    if (isDestructive) {
+                        onCloseActionTab()
+                    } else if (!isUrlSheetOpen) {
                         onPlusButtonClick()
                     } else if (trimmedUrlInput.isEmpty()) {
                         val pasted = clipboard.getText()?.text?.trim().orEmpty()
@@ -462,6 +497,7 @@ fun FloatingTabCapsuleDock(
                 tonalElevation = chromeTonalElevation,
                 shadowElevation = chromeShadowElevation,
             )
+            }
         }
         }
     }
@@ -653,12 +689,27 @@ private fun FavoriteChip(
 private fun FolderChip(
     folder: FavoriteFolderEntity,
     itemCount: Int,
+    isActive: Boolean,
     onClick: () -> Unit,
 ) {
+    val containerColor by animateColorAsState(
+        targetValue =
+            if (isActive) MaterialTheme.colorScheme.primaryContainer
+            else MaterialTheme.colorScheme.secondaryContainer,
+        animationSpec = GlideMotion.spatialFastSpring(),
+        label = "folderChipContainerColor",
+    )
+    val contentColor by animateColorAsState(
+        targetValue =
+            if (isActive) MaterialTheme.colorScheme.onPrimaryContainer
+            else MaterialTheme.colorScheme.onSecondaryContainer,
+        animationSpec = GlideMotion.spatialFastSpring(),
+        label = "folderChipContentColor",
+    )
     Surface(
         onClick = onClick,
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.secondaryContainer,
+        color = containerColor,
         tonalElevation = 2.dp,
         shadowElevation = 4.dp,
         modifier = Modifier.height(48.dp).testTag("favorite_folder_chip_${folder.id}"),
@@ -674,18 +725,39 @@ private fun FolderChip(
                 modifier = Modifier.size(32.dp),
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Rounded.Folder,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.size(18.dp),
-                    )
+                    AnimatedContent(
+                        targetState = isActive,
+                        transitionSpec = {
+                            (
+                                fadeIn(GlideMotion.spatialFastSpring()) +
+                                    scaleIn(GlideMotion.spatialFastSpring(), initialScale = 0.6f)
+                            ).togetherWith(
+                                fadeOut(GlideMotion.effectsSpring()) +
+                                    scaleOut(GlideMotion.effectsSpring(), targetScale = 0.6f)
+                            )
+                        },
+                        label = "folderChipIcon",
+                    ) { active ->
+                        Icon(
+                            imageVector =
+                                if (active) Icons.AutoMirrored.Rounded.ArrowBack
+                                else Icons.Rounded.Folder,
+                            contentDescription =
+                                if (active) {
+                                    stringResource(R.string.favorites_back_to_root)
+                                } else {
+                                    null
+                                },
+                            tint = contentColor,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
             }
             Text(
                 text = folder.name,
                 style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                color = contentColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.widthIn(max = 120.dp),
@@ -694,45 +766,9 @@ private fun FolderChip(
                 Text(
                     text = itemCount.toString(),
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.72f),
+                    color = contentColor.copy(alpha = 0.72f),
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun FolderBackChip(
-    folderName: String,
-    onClick: () -> Unit,
-) {
-    Surface(
-        onClick = onClick,
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.primaryContainer,
-        tonalElevation = 2.dp,
-        shadowElevation = 4.dp,
-        modifier = Modifier.height(48.dp).testTag("favorite_folder_back_chip"),
-    ) {
-        Row(
-            modifier = Modifier.padding(start = 10.dp, end = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                contentDescription = stringResource(R.string.favorites_back_to_root),
-                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.size(18.dp),
-            )
-            Text(
-                text = folderName,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 120.dp),
-            )
         }
     }
 }
@@ -1096,21 +1132,28 @@ private fun DockActionButton(
     interactive: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    destructive: Boolean = false,
     tonalElevation: Dp = 3.dp,
     shadowElevation: Dp = 6.dp,
 ) {
     val haptic = LocalHapticFeedback.current
     val containerColor by animateColorAsState(
         targetValue =
-            if (isUrlMode) MaterialTheme.colorScheme.secondaryContainer
-            else MaterialTheme.colorScheme.primaryContainer,
+            when {
+                destructive -> MaterialTheme.colorScheme.errorContainer
+                isUrlMode -> MaterialTheme.colorScheme.secondaryContainer
+                else -> MaterialTheme.colorScheme.primaryContainer
+            },
         animationSpec = GlideMotion.effectsSpring(),
         label = "dockActionContainerColor",
     )
     val iconColor by animateColorAsState(
         targetValue =
-            if (isUrlMode) MaterialTheme.colorScheme.onSecondaryContainer
-            else MaterialTheme.colorScheme.onPrimaryContainer,
+            when {
+                destructive -> MaterialTheme.colorScheme.error
+                isUrlMode -> MaterialTheme.colorScheme.onSecondaryContainer
+                else -> MaterialTheme.colorScheme.onPrimaryContainer
+            },
         animationSpec = GlideMotion.effectsSpring(),
         label = "dockActionIconColor",
     )
@@ -1128,16 +1171,22 @@ private fun DockActionButton(
                 .combinedClickable(
                     enabled = interactive,
                     role = Role.Button,
-                    onLongClickLabel = if (isUrlMode) null else longClickLabel,
+                    onLongClickLabel = if (isUrlMode || destructive) null else longClickLabel,
                     onLongClick = {
-                        if (!isUrlMode) {
+                        if (!isUrlMode && !destructive) {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             onLongClick()
                         }
                     },
                     onClick = onClick,
                 )
-                .testTag(if (isUrlMode) "url_bar_action_button" else "new_tab_plus_button"),
+                .testTag(
+                    when {
+                        destructive -> "tab_actions_close_tab_button"
+                        isUrlMode -> "url_bar_action_button"
+                        else -> "new_tab_plus_button"
+                    }
+                ),
     ) {
         Box(contentAlignment = Alignment.Center) {
             AnimatedContent(
