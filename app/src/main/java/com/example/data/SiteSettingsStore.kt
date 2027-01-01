@@ -1,14 +1,62 @@
 package com.example.data
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
 
 /** Broad site permission groups shown in the site settings sheet. */
 enum class SitePermission {
-    NOTIFICATIONS,
-    LOCATION,
-    CAMERA,
     MICROPHONE,
+    CAMERA,
+    LOCATION,
+    NOTIFICATIONS,
     CLIPBOARD,
+    ;
+
+    val isSupportedInWebView: Boolean
+        get() =
+            when (this) {
+                MICROPHONE,
+                CAMERA,
+                LOCATION -> true
+                NOTIFICATIONS,
+                CLIPBOARD -> false
+            }
+
+    fun androidPermissions(): List<String> =
+        when (this) {
+            MICROPHONE -> listOf(Manifest.permission.RECORD_AUDIO)
+            CAMERA -> listOf(Manifest.permission.CAMERA)
+            LOCATION ->
+                listOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                )
+            NOTIFICATIONS,
+            CLIPBOARD -> emptyList()
+        }
+
+    fun isAndroidPermissionGranted(context: Context): Boolean =
+        when (this) {
+            MICROPHONE ->
+                ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                    PackageManager.PERMISSION_GRANTED
+            CAMERA ->
+                ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                    PackageManager.PERMISSION_GRANTED
+            LOCATION ->
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                ) == PackageManager.PERMISSION_GRANTED ||
+                    ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.ACCESS_COARSE_LOCATION,
+                    ) == PackageManager.PERMISSION_GRANTED
+            NOTIFICATIONS,
+            CLIPBOARD -> false
+        }
 }
 
 /**
@@ -85,6 +133,29 @@ data class SitePermissions(
                 cookieAutoAccept = cookieAutoAccept,
             )
         }
+    }
+}
+
+/** Tracks whether Android runtime permission dialogs have already been shown. */
+object RuntimePermissionTracker {
+    private const val PREFS_NAME = "glide_runtime_permissions"
+    private const val REQUESTED_PREFIX = "requested:"
+
+    fun markRequested(context: Context, permissions: Collection<String>) {
+        if (permissions.isEmpty()) return
+        val editor =
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+        permissions.forEach { perm -> editor.putBoolean(REQUESTED_PREFIX + perm, true) }
+        editor.apply()
+    }
+
+    fun wasRequested(context: Context, permissions: Collection<String>): Boolean {
+        if (permissions.isEmpty()) return false
+        val prefs =
+            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return permissions.any { perm -> prefs.getBoolean(REQUESTED_PREFIX + perm, false) }
     }
 }
 

@@ -87,6 +87,7 @@ import com.example.adblock.AdBlockSnapshot
 import com.example.adblock.AdBlocker
 import com.example.adblock.CookieBannerScript
 import com.example.adblock.inferRequestType
+import com.example.data.RuntimePermissionTracker
 import com.example.data.SitePermissions
 import com.example.ui.browser.components.GlideChromeMetrics
 import com.example.ui.theme.GlideMotion
@@ -96,9 +97,12 @@ import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import kotlin.math.abs
 
-private data class PendingRuntimePermission(
-    val isGranted: () -> Boolean,
-    val onResult: (Boolean) -> Unit,
+private class PendingRuntimePermission(
+    val permissions: List<String>,
+    val webRequest: PermissionRequest? = null,
+    val isAlreadySatisfied: () -> Boolean,
+    val onResult: () -> Unit,
+    var cancelled: Boolean = false,
 )
 
 /**
@@ -207,6 +211,21 @@ class GlideWebView(context: Context) : WebView(context) {
     private var lastReportedScrollY = 0
     private var pendingVideoLongPress = false
 
+    var isImeOpen: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            removeCallbacks(ensureFocusedInputRunnable)
+            if (value) {
+                postDelayed(ensureFocusedInputRunnable, 180L)
+            }
+        }
+
+    private val ensureFocusedInputRunnable = Runnable {
+        if (!isImeOpen || !isAttachedToWindow) return@Runnable
+        evaluateJavascript(WebPageScripts.ENSURE_FOCUSED_INPUT_VISIBLE_JS, null)
+    }
+
     private val videoLongPressRunnable = Runnable {
         if (!pendingVideoLongPress || isPulling || width <= 0 || height <= 0) return@Runnable
         pendingVideoLongPress = false
@@ -228,11 +247,20 @@ class GlideWebView(context: Context) : WebView(context) {
         }
     }
 
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (isImeOpen && oldh > 0 && w == oldw && h < oldh) {
+            removeCallbacks(ensureFocusedInputRunnable)
+            postDelayed(ensureFocusedInputRunnable, 120L)
+        }
+    }
+
     override fun onDetachedFromWindow() {
         pendingVideoLongPress = false
         touchGeneration++
         pullCheckState = PullCheckState.BLOCKED
         removeCallbacks(videoLongPressRunnable)
+        removeCallbacks(ensureFocusedInputRunnable)
         super.onDetachedFromWindow()
     }
 
@@ -379,6 +407,7 @@ fun GlideWebViewPager(
     sitePermissions: Map<String, SitePermissions> = emptyMap(),
     fullscreenController: WebFullscreenController? = null,
     suspendBackgroundWebViews: Boolean = false,
+    isImeOpen: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val webViewPool = remember { mutableStateMapOf<String, GlideWebView>() }
@@ -405,34 +434,91 @@ fun GlideWebViewPager(
     val latestFullscreenController = rememberUpdatedState(fullscreenController)
     val permissionContext = LocalContext.current
     val adBlocker = remember(permissionContext) { AdBlocker.getInstance(permissionContext) }
-    val pendingRuntimePermission = remember { mutableStateOf<PendingRuntimePermission?>(null) }
+    val pendingPermissionQueue = remember { mutableListOf<PendingRuntimePermission>() }
+    val activeRuntimePermission = remember { mutableStateOf<PendingRuntimePermission?>(null) }
+
+    fun runOnMain(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            block()
+        } else {
+            mainHandler.post(block)
+        }
+    }
+
+    val launchNextHolder = remember { arrayOf<(() -> Unit)?>(null) }
     val runtimePermissionLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-            val pending = pendingRuntimePermission.value
-            pendingRuntimePermission.value = null
-            pending?.let { it.onResult(it.isGranted()) }
+            val active = activeRuntimePermission.value
+            activeRuntimePermission.value = null
+            if (active != null && !active.cancelled) {
+                runOnMain { active.onResult() }
+            }
+            launchNextHolder[0]?.invoke()
         }
+
+    fun launchNextPendingPermission() {
+        if (activeRuntimePermission.value != null) return
+        while (pendingPermissionQueue.isNotEmpty()) {
+            val next = pendingPermissionQueue.removeAt(0)
+            if (next.cancelled) continue
+            if (next.isAlreadySatisfied()) {
+                runOnMain { next.onResult() }
+                continue
+            }
+            val missing =
+                next.permissions.filter {
+                    ContextCompat.checkSelfPermission(permissionContext, it) !=
+                        PackageManager.PERMISSION_GRANTED
+                }
+            if (missing.isEmpty()) {
+                runOnMain { next.onResult() }
+                continue
+            }
+            activeRuntimePermission.value = next
+            RuntimePermissionTracker.markRequested(permissionContext, missing)
+            val launched =
+                runCatching { runtimePermissionLauncher.launch(next.permissions.toTypedArray()) }
+                    .isSuccess
+            if (!launched) {
+                activeRuntimePermission.value = null
+                runOnMain { next.onResult() }
+                continue
+            }
+            return
+        }
+    }
+    launchNextHolder[0] = { launchNextPendingPermission() }
 
     fun ensureRuntimePermissions(
         permissions: List<String>,
-        isGranted: () -> Boolean,
-        onResult: (Boolean) -> Unit,
+        webRequest: PermissionRequest? = null,
+        isAlreadySatisfied: () -> Boolean,
+        onResult: () -> Unit,
     ) {
-        val missing =
-            permissions.filter {
-                ContextCompat.checkSelfPermission(permissionContext, it) !=
-                    PackageManager.PERMISSION_GRANTED
+        runOnMain {
+            if (isAlreadySatisfied()) {
+                onResult()
+                return@runOnMain
             }
-        if (missing.isEmpty()) {
-            onResult(isGranted())
-            return
+            val missing =
+                permissions.filter {
+                    ContextCompat.checkSelfPermission(permissionContext, it) !=
+                        PackageManager.PERMISSION_GRANTED
+                }
+            if (missing.isEmpty()) {
+                onResult()
+                return@runOnMain
+            }
+            pendingPermissionQueue.add(
+                PendingRuntimePermission(
+                    permissions = permissions,
+                    webRequest = webRequest,
+                    isAlreadySatisfied = isAlreadySatisfied,
+                    onResult = onResult,
+                )
+            )
+            launchNextPendingPermission()
         }
-        if (pendingRuntimePermission.value != null) {
-            onResult(false)
-            return
-        }
-        pendingRuntimePermission.value = PendingRuntimePermission(isGranted, onResult)
-        runtimePermissionLauncher.launch(missing.toTypedArray())
     }
 
     fun createConfiguredWebView(context: Context, tabId: String): GlideWebView {
@@ -488,11 +574,14 @@ fun GlideWebViewPager(
                     val storagePermission = Manifest.permission.WRITE_EXTERNAL_STORAGE
                     ensureRuntimePermissions(
                         permissions = listOf(storagePermission),
-                        isGranted = {
+                        isAlreadySatisfied = {
                             ContextCompat.checkSelfPermission(permissionContext, storagePermission) ==
                                 PackageManager.PERMISSION_GRANTED
                         },
-                    ) { granted ->
+                    ) {
+                        val granted =
+                            ContextCompat.checkSelfPermission(permissionContext, storagePermission) ==
+                                PackageManager.PERMISSION_GRANTED
                         if (granted) {
                             startDownload()
                         } else {
@@ -524,49 +613,78 @@ fun GlideWebViewPager(
                     override fun onPermissionRequest(request: PermissionRequest?) {
                         if (request == null) return
                         val origin =
-                            (request.origin?.toString() ?: ownerWebView.url)
-                                ?.let { UrlUtils.extractOrigin(it) }
+                            UrlUtils.extractOrigin(request.origin?.toString())
+                                ?: UrlUtils.extractOrigin(ownerWebView.url)
                         if (origin == null) {
-                            request.deny()
+                            runCatching { request.deny() }
                             return
                         }
                         val permissions =
                             latestSitePermissions.value[origin] ?: SitePermissions()
                         val requestedResources = request.resources?.toList().orEmpty()
-                        val grantVideo =
+                        val wantsVideo =
                             requestedResources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE) &&
                                 permissions.camera
-                        val grantAudio =
+                        val wantsAudio =
                             requestedResources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE) &&
                                 permissions.microphone
-                        if (!grantVideo && !grantAudio) {
-                            request.deny()
+                        if (!wantsVideo && !wantsAudio) {
+                            runCatching { request.deny() }
                             return
                         }
-                        val grantedResources =
-                            buildList {
-                                if (grantVideo) add(PermissionRequest.RESOURCE_VIDEO_CAPTURE)
-                                if (grantAudio) add(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
-                            }
                         val androidPermissions =
                             buildList {
-                                if (grantVideo) add(Manifest.permission.CAMERA)
-                                if (grantAudio) add(Manifest.permission.RECORD_AUDIO)
+                                if (wantsVideo) add(Manifest.permission.CAMERA)
+                                if (wantsAudio) add(Manifest.permission.RECORD_AUDIO)
                             }
                         ensureRuntimePermissions(
                             permissions = androidPermissions,
-                            isGranted = {
+                            webRequest = request,
+                            isAlreadySatisfied = {
                                 androidPermissions.all {
                                     ContextCompat.checkSelfPermission(permissionContext, it) ==
                                         PackageManager.PERMISSION_GRANTED
                                 }
                             },
-                        ) { granted ->
-                            if (granted) {
-                                request.grant(grantedResources.toTypedArray())
+                        ) {
+                            val allowedResources =
+                                buildList {
+                                    if (
+                                        wantsVideo &&
+                                            ContextCompat.checkSelfPermission(
+                                                permissionContext,
+                                                Manifest.permission.CAMERA,
+                                            ) == PackageManager.PERMISSION_GRANTED
+                                    ) {
+                                        add(PermissionRequest.RESOURCE_VIDEO_CAPTURE)
+                                    }
+                                    if (
+                                        wantsAudio &&
+                                            ContextCompat.checkSelfPermission(
+                                                permissionContext,
+                                                Manifest.permission.RECORD_AUDIO,
+                                            ) == PackageManager.PERMISSION_GRANTED
+                                    ) {
+                                        add(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
+                                    }
+                                }
+                            if (allowedResources.isNotEmpty()) {
+                                runCatching { request.grant(allowedResources.toTypedArray()) }
                             } else {
-                                request.deny()
+                                runCatching { request.deny() }
                             }
+                        }
+                    }
+
+                    override fun onPermissionRequestCanceled(request: PermissionRequest?) {
+                        if (request == null) return
+                        runOnMain {
+                            activeRuntimePermission.value?.let { active ->
+                                if (active.webRequest === request) {
+                                    active.cancelled = true
+                                }
+                            }
+                            pendingPermissionQueue.removeAll { it.webRequest === request }
                         }
                     }
 
@@ -576,7 +694,9 @@ fun GlideWebViewPager(
                     ) {
                         if (callback == null) return
                         val requestOrigin = origin ?: ownerWebView.url
-                        val normalizedOrigin = requestOrigin?.let { UrlUtils.extractOrigin(it) }
+                        val normalizedOrigin =
+                            UrlUtils.extractOrigin(requestOrigin)
+                                ?: UrlUtils.extractOrigin(ownerWebView.url)
                         if (normalizedOrigin == null) {
                             callback.invoke(requestOrigin, false, false)
                             return
@@ -592,20 +712,22 @@ fun GlideWebViewPager(
                                 Manifest.permission.ACCESS_FINE_LOCATION,
                                 Manifest.permission.ACCESS_COARSE_LOCATION,
                             )
-                        ensureRuntimePermissions(
-                            permissions = locationPermissions,
-                            isGranted = {
+                        val hasLocation = {
+                            ContextCompat.checkSelfPermission(
+                                permissionContext,
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                            ) == PackageManager.PERMISSION_GRANTED ||
                                 ContextCompat.checkSelfPermission(
                                     permissionContext,
-                                    Manifest.permission.ACCESS_FINE_LOCATION,
-                                ) == PackageManager.PERMISSION_GRANTED ||
-                                    ContextCompat.checkSelfPermission(
-                                        permissionContext,
-                                        Manifest.permission.ACCESS_COARSE_LOCATION,
-                                    ) == PackageManager.PERMISSION_GRANTED
-                            },
-                        ) { granted ->
-                            callback.invoke(requestOrigin, granted, granted)
+                                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                                ) == PackageManager.PERMISSION_GRANTED
+                        }
+                        ensureRuntimePermissions(
+                            permissions = locationPermissions,
+                            isAlreadySatisfied = hasLocation,
+                        ) {
+                            val granted = hasLocation()
+                            runCatching { callback.invoke(requestOrigin, granted, granted) }
                         }
                     }
 
@@ -844,6 +966,13 @@ fun GlideWebViewPager(
                 }
                 onConsumeCommand(next)
             }
+
+            is WebCommand.ClearHistory -> {
+                webViewPool.values.forEach { wv ->
+                    runCatching { wv.clearHistory() }
+                }
+                onConsumeCommand(next)
+            }
         }
     }
 
@@ -885,7 +1014,7 @@ fun GlideWebViewPager(
         val navBarBottom =
             WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val targetBottomReserve =
-            if (tab.isFixedHeight) {
+            if (tab.isFixedHeight && !isImeOpen) {
                 GlideChromeMetrics.BottomAppBarReservedHeight + navBarBottom
             } else {
                 0.dp
@@ -921,6 +1050,7 @@ fun GlideWebViewPager(
                         }
                         val isCurrentVisiblePage =
                             !suspendBackgroundWebViews && pageIndex == pagerState.currentPage
+                        webView.isImeOpen = isCurrentVisiblePage && isImeOpen
                         if (isCurrentVisiblePage) {
                             webView.onResume()
                         } else {

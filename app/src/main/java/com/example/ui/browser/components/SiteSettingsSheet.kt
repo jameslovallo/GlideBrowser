@@ -1,5 +1,13 @@
 package com.example.ui.browser.components
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,9 +45,16 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -47,8 +62,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.adblock.AdBlockUiState
+import com.example.data.RuntimePermissionTracker
 import com.example.data.SitePermission
 import com.example.data.SitePermissions
 import com.example.ui.browser.BrowserTab
@@ -324,6 +344,41 @@ private fun PermissionsCard(
     permissions: SitePermissions,
     onPermissionChanged: (SitePermission, Boolean) -> Unit,
 ) {
+    val context = LocalContext.current
+    val activity = remember(context) { context.findOwnerActivity() }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var permissionRefreshTick by remember { mutableIntStateOf(0) }
+    var pendingPermission by remember { mutableStateOf<SitePermission?>(null) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                permissionRefreshTick++
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val runtimePermissionLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            val requested = pendingPermission
+            pendingPermission = null
+            permissionRefreshTick++
+            if (requested != null && requested.isAndroidPermissionGranted(context)) {
+                onPermissionChanged(requested, true)
+            }
+        }
+
+    fun openAppPermissionSettings() {
+        val intent =
+            Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", context.packageName, null),
+            )
+        runCatching { context.startActivity(intent) }
+    }
+
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -331,10 +386,75 @@ private fun PermissionsCard(
     ) {
         Column(modifier = Modifier.padding(vertical = 2.dp)) {
             SitePermission.entries.forEachIndexed { index, permission ->
+                val isSupported = permission.isSupportedInWebView
+                val siteAllowed = permissions.isAllowed(permission)
+                val osGranted =
+                    remember(permission, permissionRefreshTick, context) {
+                        isSupported && permission.isAndroidPermissionGranted(context)
+                    }
+                val isBlockedInSystemSettings =
+                    remember(permission, permissionRefreshTick, osGranted, context, activity) {
+                        if (!isSupported || osGranted) {
+                            false
+                        } else {
+                            val androidPerms = permission.androidPermissions()
+                            val wasRequested =
+                                RuntimePermissionTracker.wasRequested(context, androidPerms)
+                            val canShowRationale =
+                                activity != null &&
+                                    androidPerms.any {
+                                        ActivityCompat.shouldShowRequestPermissionRationale(
+                                            activity,
+                                            it,
+                                        )
+                                    }
+                            wasRequested && !canShowRationale
+                        }
+                    }
+
+                val statusText =
+                    when {
+                        permission == SitePermission.NOTIFICATIONS ->
+                            stringResource(R.string.site_settings_permission_unsupported)
+                        permission == SitePermission.CLIPBOARD ->
+                            stringResource(R.string.site_settings_permission_managed_android)
+                        osGranted && siteAllowed ->
+                            stringResource(R.string.site_settings_permission_allowed)
+                        osGranted && !siteAllowed ->
+                            stringResource(R.string.site_settings_permission_blocked_site)
+                        isBlockedInSystemSettings ->
+                            stringResource(R.string.site_settings_permission_blocked_android)
+                        else -> stringResource(R.string.site_settings_permission_needs_android)
+                    }
+
                 SitePermissionRow(
                     permission = permission,
-                    checked = permissions.isAllowed(permission),
-                    onCheckedChange = { allowed -> onPermissionChanged(permission, allowed) },
+                    statusText = statusText,
+                    showToggle = isSupported,
+                    checked = isSupported && osGranted && siteAllowed,
+                    statusIsWarning = isSupported && !osGranted,
+                    onCheckedChange = { wantEnabled ->
+                        if (!wantEnabled) {
+                            onPermissionChanged(permission, false)
+                        } else if (osGranted) {
+                            onPermissionChanged(permission, true)
+                        } else if (activity == null || isBlockedInSystemSettings) {
+                            openAppPermissionSettings()
+                        } else {
+                            val androidPerms = permission.androidPermissions()
+                            pendingPermission = permission
+                            RuntimePermissionTracker.markRequested(context, androidPerms)
+                            val launched =
+                                runCatching {
+                                        runtimePermissionLauncher.launch(androidPerms.toTypedArray())
+                                    }
+                                    .isSuccess
+                            if (!launched) {
+                                pendingPermission = null
+                                openAppPermissionSettings()
+                            }
+                        }
+                    },
                 )
                 if (index != SitePermission.entries.lastIndex) {
                     HorizontalDivider(
@@ -350,20 +470,32 @@ private fun PermissionsCard(
 @Composable
 private fun SitePermissionRow(
     permission: SitePermission,
+    statusText: String,
+    showToggle: Boolean,
     checked: Boolean,
+    statusIsWarning: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
-    Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
+    val rowModifier =
+        if (showToggle) {
+            Modifier.fillMaxWidth()
+                .heightIn(min = 56.dp)
                 .toggleable(
                     value = checked,
                     role = Role.Switch,
                     onValueChange = onCheckedChange,
                 )
                 .testTag("site_permission_${permission.name.lowercase()}")
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+        } else {
+            Modifier.fillMaxWidth()
+                .heightIn(min = 52.dp)
+                .testTag("site_permission_${permission.name.lowercase()}")
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+        }
+
+    Row(
+        modifier = rowModifier,
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -374,21 +506,44 @@ private fun SitePermissionRow(
             Icon(
                 imageVector = permission.icon(),
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint =
+                    if (showToggle) MaterialTheme.colorScheme.onSurfaceVariant
+                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
                 modifier = Modifier.size(20.dp),
             )
         }
-        Text(
-            text = stringResource(permission.labelRes()),
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f),
-        )
-        Switch(
-            checked = checked,
-            onCheckedChange = null,
-        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = stringResource(permission.labelRes()),
+                style = MaterialTheme.typography.bodyLarge,
+                color =
+                    if (showToggle) MaterialTheme.colorScheme.onSurface
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = statusText,
+                style = MaterialTheme.typography.bodySmall,
+                color =
+                    if (statusIsWarning) MaterialTheme.colorScheme.error
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (showToggle) {
+            Switch(
+                checked = checked,
+                onCheckedChange = null,
+            )
+        }
     }
+}
+
+private fun Context.findOwnerActivity(): Activity? {
+    var current: Context? = this
+    while (current is ContextWrapper) {
+        if (current is Activity) return current
+        current = current.baseContext
+    }
+    return null
 }
 
 private fun SitePermission.icon(): ImageVector =

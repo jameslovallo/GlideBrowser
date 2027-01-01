@@ -38,6 +38,7 @@ sealed interface WebCommand {
     data class DestroyTab(val tabId: String) : WebCommand
     data class ClearSiteData(val tabId: String, val origin: String) : WebCommand
     data object ClearAppCache : WebCommand
+    data object ClearHistory : WebCommand
 }
 
 class BrowserViewModel(
@@ -210,6 +211,15 @@ class BrowserViewModel(
             enqueueCommand(WebCommand.ClearAppCache)
             refreshCacheSize()
         }
+    }
+
+    fun clearHistory() {
+        _uiState.update { state ->
+            state.copy(
+                tabs = state.tabs.map { it.copy(canGoBack = false, canGoForward = false) }
+            )
+        }
+        enqueueCommand(WebCommand.ClearHistory)
     }
 
     private fun schedulePersistTabs(immediate: Boolean = false) {

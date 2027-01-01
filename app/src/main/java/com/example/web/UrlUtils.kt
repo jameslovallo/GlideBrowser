@@ -128,7 +128,11 @@ object UrlUtils {
             val uri = URI(url!!.trim())
             val scheme = uri.scheme?.lowercase() ?: return null
             val host = uri.host ?: return null
-            val port = if (uri.port != -1) ":${uri.port}" else ""
+            val isDefaultPort =
+                uri.port == -1 ||
+                    (scheme == "https" && uri.port == 443) ||
+                    (scheme == "http" && uri.port == 80)
+            val port = if (isDefaultPort) "" else ":${uri.port}"
             "$scheme://$host$port"
         } catch (_: Exception) {
             null

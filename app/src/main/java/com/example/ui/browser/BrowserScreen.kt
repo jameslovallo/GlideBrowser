@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -55,6 +56,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -221,7 +223,21 @@ fun BrowserScreen(
             label = "videoPaneTopInset",
         )
 
-        Column(modifier = Modifier.fillMaxSize()) {
+        val density = LocalDensity.current
+        val imeInsets = WindowInsets.ime
+        val zeroInsets = remember { WindowInsets(0, 0, 0, 0) }
+        val isWebImeActive = !isInPictureInPicture && uiState.activeSheet is ActiveSheet.None
+        val isPageKeyboardVisible by
+            remember(isWebImeActive, density, imeInsets) {
+                derivedStateOf { isWebImeActive && imeInsets.getBottom(density) > 0 }
+            }
+
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(if (isWebImeActive) imeInsets else zeroInsets)
+        ) {
             // Keep content clear of the system status bar without a dynamic color backdrop.
             if (!isInPictureInPicture) {
                 Spacer(
@@ -277,6 +293,7 @@ fun BrowserScreen(
                             )
                         },
                         suspendBackgroundWebViews = isInPictureInPicture,
+                        isImeOpen = isPageKeyboardVisible,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -359,10 +376,11 @@ fun BrowserScreen(
                     favoriteFolders = uiState.favoriteFolders,
                     favoriteIcons = uiState.favoriteIcons,
                     isVisible =
-                        uiState.isBottomChromeVisible ||
-                            uiState.activeSheet !is ActiveSheet.None ||
-                            activeTab == null ||
-                            activeTab.isFixedHeight,
+                        !isPageKeyboardVisible &&
+                            (uiState.isBottomChromeVisible ||
+                                uiState.activeSheet !is ActiveSheet.None ||
+                                activeTab == null ||
+                                activeTab.isFixedHeight),
                     showCapsule = activeTab != null,
                     isUrlSheetOpen = urlSheet != null,
                     urlInitialText = urlSheet?.initialText.orEmpty(),
@@ -436,6 +454,7 @@ fun BrowserScreen(
                         onFilterListEnabledChange = viewModel::setFilterListEnabled,
                         cacheSizeBytes = uiState.cacheSizeBytes,
                         onClearCache = viewModel::clearAppCache,
+                        onClearHistory = viewModel::clearHistory,
                         onRenameFavorite = viewModel::renameFavorite,
                         onRemoveFavorite = viewModel::removeFavorite,
                         onReorderFavorites = viewModel::reorderFavorites,

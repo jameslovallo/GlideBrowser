@@ -684,4 +684,88 @@ object WebPageScripts {
             })();
         """
     }
+
+    /**
+     * Checks the currently focused editable element (drilling into shadow roots and same-origin
+     * iframes) and scrolls it into view only if the visible viewport (above the soft keyboard)
+     * is currently covering it.
+     */
+    const val ENSURE_FOCUSED_INPUT_VISIBLE_JS: String = """
+        (function() {
+          try {
+            function isEditable(el) {
+              if (!el || el.nodeType !== 1) return false;
+              var tag = (el.tagName || '').toUpperCase();
+              if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
+              if (tag === 'INPUT') {
+                var type = (el.type || 'text').toLowerCase();
+                if (
+                  type === 'button' ||
+                  type === 'checkbox' ||
+                  type === 'radio' ||
+                  type === 'hidden' ||
+                  type === 'submit' ||
+                  type === 'reset' ||
+                  type === 'file' ||
+                  type === 'image' ||
+                  type === 'color' ||
+                  type === 'range'
+                ) {
+                  return false;
+                }
+                return true;
+              }
+              if (el.isContentEditable) return true;
+              var role = (el.getAttribute && (el.getAttribute('role') || '').toLowerCase()) || '';
+              return role === 'textbox' || role === 'searchbox' || role === 'combobox';
+            }
+
+            var el = document.activeElement;
+            var offsetTop = 0;
+            for (var i = 0; i < 16 && el; i++) {
+              if (el.shadowRoot && el.shadowRoot.activeElement) {
+                el = el.shadowRoot.activeElement;
+                continue;
+              }
+              if ((el.tagName || '').toUpperCase() === 'IFRAME') {
+                try {
+                  var subDoc = el.contentDocument;
+                  if (!subDoc || !subDoc.activeElement) break;
+                  var ir = el.getBoundingClientRect();
+                  offsetTop += ir.top;
+                  el = subDoc.activeElement;
+                  continue;
+                } catch (_) {
+                  break;
+                }
+              }
+              break;
+            }
+
+            if (!isEditable(el)) return 'false';
+            var rect = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+            if (!rect || (rect.width === 0 && rect.height === 0)) return 'false';
+
+            var vv = window.visualViewport;
+            var vh = (vv && vv.height) || window.innerHeight || 0;
+            var vTop = (vv && vv.offsetTop) || 0;
+            if (vh <= 0) return 'false';
+
+            var topInViewport = rect.top + offsetTop - vTop;
+            var bottomInViewport = rect.bottom + offsetTop - vTop;
+            var margin = 16;
+
+            if (bottomInViewport > vh - margin || topInViewport < 8) {
+              var block = rect.height > vh * 0.55 ? 'nearest' : 'center';
+              if (el.scrollIntoView) {
+                el.scrollIntoView({ block: block, inline: 'nearest', behavior: 'smooth' });
+              }
+              return 'scrolled';
+            }
+            return 'visible';
+          } catch (_) {
+            return 'error';
+          }
+        })();
+    """
 }

@@ -59,7 +59,7 @@ class AdBlocker private constructor(context: Context) {
 
     private fun cleanupRemovedLists() {
         val dir = listsDir()
-        listOf("easyprivacy").forEach { id ->
+        listOf("easyprivacy", "ublock-badware").forEach { id ->
             File(dir, "$id.txt").delete()
             File(dir, "$id.txt.tmp").delete()
             if (prefs.contains(KEY_FILTER_LIST_PREFIX + id)) {

@@ -26,12 +26,6 @@ val DEFAULT_FILTER_SOURCES: List<FilterListSource> =
             group = FilterGroup.AD,
         ),
         FilterListSource(
-            id = "ublock-badware",
-            title = "uBlock filters – Badware risks",
-            url = "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/badware.txt",
-            group = FilterGroup.AD,
-        ),
-        FilterListSource(
             id = "ublock-privacy",
             title = "uBlock filters – Privacy",
             url = "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/privacy.txt",

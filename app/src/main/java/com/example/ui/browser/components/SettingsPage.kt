@@ -3,8 +3,11 @@ package com.example.ui.browser.components
 import android.graphics.Bitmap
 import android.text.format.Formatter
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -39,6 +42,9 @@ import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.Cookie
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -93,6 +99,7 @@ internal fun SettingsPage(
     onFilterListEnabledChange: (String, Boolean) -> Unit,
     cacheSizeBytes: Long,
     onClearCache: () -> Unit,
+    onClearHistory: () -> Unit,
     onRenameFavorite: (url: String, newTitle: String) -> Unit,
     onRemoveFavorite: (url: String) -> Unit,
     onReorderFavorites: (orderedIds: List<Long>) -> Unit,
@@ -202,27 +209,15 @@ internal fun SettingsPage(
                             onClick = { showFavoritesManager = true },
                         )
 
-                        SettingsSectionTitle(stringResource(R.string.settings_section_blocking))
-                        SettingsCard {
-                            SettingsToggleRow(
-                                icon = Icons.Rounded.Block,
-                                title = stringResource(R.string.settings_block_ads),
-                                description = stringResource(R.string.settings_block_ads_desc),
-                                checked = state.adBlockEnabled,
-                                onCheckedChange = onAdBlockEnabledChange,
-                                testTag = "settings_adblock_toggle",
-                            )
-                            SettingsDivider()
-                            SettingsToggleRow(
-                                icon = Icons.Rounded.Cookie,
-                                title = stringResource(R.string.settings_cookie_auto_accept),
-                                description =
-                                    stringResource(R.string.settings_cookie_auto_accept_desc),
-                                checked = state.cookieAutoAccept,
-                                onCheckedChange = onCookieAutoAcceptChange,
-                                testTag = "settings_cookie_toggle",
-                            )
-                        }
+                        SettingsSectionTitle(stringResource(R.string.settings_section_privacy))
+                        PrivacyCard(
+                            state = state,
+                            cacheSizeBytes = cacheSizeBytes,
+                            onAdBlockEnabledChange = onAdBlockEnabledChange,
+                            onCookieAutoAcceptChange = onCookieAutoAcceptChange,
+                            onClearCache = onClearCache,
+                            onClearHistory = onClearHistory,
+                        )
 
                         SettingsSectionTitle(stringResource(R.string.settings_section_filter_lists))
                         FilterListsCard(
@@ -232,28 +227,109 @@ internal fun SettingsPage(
                             onUpdateNow = onUpdateNow,
                             onFilterListEnabledChange = onFilterListEnabledChange,
                         )
-
-                        SettingsSectionTitle(stringResource(R.string.settings_section_storage))
-                        StorageSettingsCard(
-                            cacheSizeBytes = cacheSizeBytes,
-                            onClearCache = onClearCache,
-                        )
-
-                        Text(
-                            text = stringResource(R.string.settings_sources_note),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-                        )
-                        Text(
-                            text = stringResource(R.string.settings_webview_note),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 4.dp),
-                        )
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun PrivacyCard(
+    state: AdBlockUiState,
+    cacheSizeBytes: Long,
+    onAdBlockEnabledChange: (Boolean) -> Unit,
+    onCookieAutoAcceptChange: (Boolean) -> Unit,
+    onClearCache: () -> Unit,
+    onClearHistory: () -> Unit,
+) {
+    val context = LocalContext.current
+    val cacheSizeText =
+        remember(cacheSizeBytes, context) {
+            Formatter.formatShortFileSize(context, cacheSizeBytes.coerceAtLeast(0L))
+        }
+
+    SettingsCard {
+        SettingsToggleRow(
+            icon = Icons.Rounded.Block,
+            title = stringResource(R.string.settings_block_ads),
+            description = stringResource(R.string.settings_block_ads_desc),
+            checked = state.adBlockEnabled,
+            onCheckedChange = onAdBlockEnabledChange,
+            testTag = "settings_adblock_toggle",
+        )
+        SettingsDivider()
+        SettingsToggleRow(
+            icon = Icons.Rounded.Cookie,
+            title = stringResource(R.string.settings_cookie_auto_accept),
+            description = stringResource(R.string.settings_cookie_auto_accept_desc),
+            checked = state.cookieAutoAccept,
+            onCheckedChange = onCookieAutoAcceptChange,
+            testTag = "settings_cookie_toggle",
+        )
+        SettingsDivider()
+        SettingsActionRow(
+            icon = Icons.Rounded.DeleteOutline,
+            title = stringResource(R.string.settings_clear_cache),
+            description = stringResource(R.string.settings_clear_cache_desc_fmt, cacheSizeText),
+            actionLabel = stringResource(R.string.settings_clear_cache_action),
+            onClick = onClearCache,
+            testTag = "settings_clear_cache_button",
+        )
+        SettingsDivider()
+        SettingsActionRow(
+            icon = Icons.Rounded.History,
+            title = stringResource(R.string.settings_clear_history),
+            description = stringResource(R.string.settings_clear_history_desc),
+            actionLabel = stringResource(R.string.settings_clear_cache_action),
+            onClick = onClearHistory,
+            testTag = "settings_clear_history_button",
+        )
+    }
+}
+
+@Composable
+private fun SettingsActionRow(
+    icon: ImageVector,
+    title: String,
+    description: String,
+    actionLabel: String,
+    onClick: () -> Unit,
+    testTag: String,
+) {
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(modifier = Modifier.size(32.dp), contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        TextButton(
+            onClick = onClick,
+            modifier = Modifier.testTag(testTag),
+        ) {
+            Text(text = actionLabel)
         }
     }
 }
@@ -326,6 +402,11 @@ private fun FilterListsCard(
     onUpdateNow: () -> Unit,
     onFilterListEnabledChange: (String, Boolean) -> Unit,
 ) {
+    var listsExpanded by remember { mutableStateOf(false) }
+    val enabledCount =
+        remember(state.enabledFilterListIds) {
+            DEFAULT_FILTER_SOURCES.count { it.id in state.enabledFilterListIds }
+        }
     val neverText = stringResource(R.string.settings_last_updated_never)
     val lastUpdatedText =
         remember(state.lastUpdatedMillis, neverText) {
@@ -405,70 +486,59 @@ private fun FilterListsCard(
                 onUpdateIntervalChange = onUpdateIntervalChange,
             )
         }
-        for (source in DEFAULT_FILTER_SOURCES) {
-            SettingsDivider()
-            FilterListToggleRow(
-                title = source.title,
-                checked = source.id in state.enabledFilterListIds,
-                onCheckedChange = { enabled -> onFilterListEnabledChange(source.id, enabled) },
-                testTag = "settings_filter_list_${source.id}",
-            )
-        }
-    }
-}
-
-@Composable
-private fun StorageSettingsCard(
-    cacheSizeBytes: Long,
-    onClearCache: () -> Unit,
-) {
-    val context = LocalContext.current
-    val cacheSizeText =
-        remember(cacheSizeBytes, context) {
-            Formatter.formatShortFileSize(context, cacheSizeBytes.coerceAtLeast(0L))
-        }
-    SettingsCard {
-        InfoRow(
-            label = stringResource(R.string.settings_cache_size),
-            value = cacheSizeText,
-        )
         SettingsDivider()
         Row(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+                    .clickable { listsExpanded = !listsExpanded }
+                    .testTag("settings_filter_lists_accordion")
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Box(modifier = Modifier.size(32.dp), contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Rounded.DeleteOutline,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(22.dp),
-                )
-            }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = stringResource(R.string.settings_clear_cache),
-                    style =
-                        MaterialTheme.typography.bodyLarge.copy(
-                            fontWeight = FontWeight.Medium
-                        ),
+                    text = stringResource(R.string.settings_section_filter_lists),
+                    style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = stringResource(R.string.settings_clear_cache_desc),
+                    text =
+                        stringResource(
+                            R.string.settings_filter_lists_accordion_summary,
+                            enabledCount,
+                            DEFAULT_FILTER_SOURCES.size,
+                        ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            TextButton(
-                onClick = onClearCache,
-                modifier = Modifier.testTag("settings_clear_cache_button"),
-            ) {
-                Text(text = stringResource(R.string.settings_clear_cache_action))
+            Icon(
+                imageVector =
+                    if (listsExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+        AnimatedVisibility(
+            visible = listsExpanded,
+            enter = expandVertically(GlideMotion.spatialFastSpring()) + fadeIn(GlideMotion.effectsSpring()),
+            exit = shrinkVertically(GlideMotion.spatialFastSpring()) + fadeOut(GlideMotion.effectsSpring()),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                for (source in DEFAULT_FILTER_SOURCES) {
+                    SettingsDivider()
+                    FilterListToggleRow(
+                        title = source.title,
+                        checked = source.id in state.enabledFilterListIds,
+                        onCheckedChange = { enabled ->
+                            onFilterListEnabledChange(source.id, enabled)
+                        },
+                        testTag = "settings_filter_list_${source.id}",
+                    )
+                }
             }
         }
     }
