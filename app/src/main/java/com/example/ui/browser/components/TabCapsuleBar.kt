@@ -35,11 +35,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -188,7 +188,7 @@ fun FloatingTabCapsuleDock(
                     isToolbarDocked -> 14.dp
                     else -> GlideChromeMetrics.BottomMargin
                 },
-            animationSpec = GlideMotion.spatialFastSpring(),
+            animationSpec = GlideMotion.effectsSpring(),
             label = "dockBottomPadding",
         ).value.coerceAtLeast(0.dp)
     val topPadding =
@@ -272,7 +272,15 @@ fun FloatingTabCapsuleDock(
                 Modifier
                     .fillMaxWidth()
                     .widthIn(max = 600.dp)
-                    .then(if (showUrlBar) Modifier.imePadding() else Modifier),
+                    .then(
+                        if (showUrlBar) {
+                            Modifier.windowInsetsPadding(
+                                WindowInsets.navigationBars.union(WindowInsets.ime)
+                            )
+                        } else {
+                            Modifier
+                        }
+                    ),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
         // Floating favorites strip transitions in sync with the URL bar and Close button.
@@ -370,7 +378,7 @@ fun FloatingTabCapsuleDock(
                     .fillMaxWidth()
                     .background(toolbarBgColor)
                     .then(
-                        if (showUrlBar && imeVisible) Modifier
+                        if (showUrlBar) Modifier
                         else Modifier.windowInsetsPadding(WindowInsets.navigationBars)
                     )
         ) {
@@ -700,24 +708,10 @@ private fun FolderChip(
     isActive: Boolean,
     onClick: () -> Unit,
 ) {
-    val containerColor by animateColorAsState(
-        targetValue =
-            if (isActive) MaterialTheme.colorScheme.primaryContainer
-            else MaterialTheme.colorScheme.secondaryContainer,
-        animationSpec = GlideMotion.spatialFastSpring(),
-        label = "folderChipContainerColor",
-    )
-    val contentColor by animateColorAsState(
-        targetValue =
-            if (isActive) MaterialTheme.colorScheme.onPrimaryContainer
-            else MaterialTheme.colorScheme.onSecondaryContainer,
-        animationSpec = GlideMotion.spatialFastSpring(),
-        label = "folderChipContentColor",
-    )
     Surface(
         onClick = onClick,
         shape = CircleShape,
-        color = containerColor,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
         tonalElevation = 2.dp,
         shadowElevation = 4.dp,
         modifier = Modifier.height(48.dp).testTag("favorite_folder_chip_${folder.id}"),
@@ -729,7 +723,7 @@ private fun FolderChip(
         ) {
             Surface(
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.65f),
+                color = MaterialTheme.colorScheme.surfaceContainerHighest,
                 modifier = Modifier.size(32.dp),
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -756,7 +750,7 @@ private fun FolderChip(
                                 } else {
                                     null
                                 },
-                            tint = contentColor,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp),
                         )
                     }
@@ -765,7 +759,7 @@ private fun FolderChip(
             Text(
                 text = folder.name,
                 style = MaterialTheme.typography.labelLarge,
-                color = contentColor,
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.widthIn(max = 120.dp),
@@ -774,7 +768,7 @@ private fun FolderChip(
                 Text(
                     text = itemCount.toString(),
                     style = MaterialTheme.typography.labelSmall,
-                    color = contentColor.copy(alpha = 0.72f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
                 )
             }
         }

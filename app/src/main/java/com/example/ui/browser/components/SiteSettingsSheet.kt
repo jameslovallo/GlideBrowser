@@ -14,13 +14,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
@@ -32,6 +34,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Cookie
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Notifications
@@ -60,7 +63,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
 import androidx.lifecycle.Lifecycle
@@ -74,55 +76,33 @@ import com.example.data.SitePermissions
 import com.example.ui.browser.BrowserTab
 import com.example.web.UrlUtils
 
-/**
- * Site settings shown on top of the tab actions sheet. Uses the same scrim and
- * behind-the-capsule layout, with no explicit close button.
- */
+/** Full-screen site settings page opened from the tab actions sheet. */
 @Composable
-internal fun SiteSettingsSheet(
+internal fun SiteSettingsPage(
     tab: BrowserTab,
     origin: String,
     permissions: SitePermissions,
     adBlock: AdBlockUiState,
-    maxHeight: Dp,
     onBackToTabActions: () -> Unit,
     onBlockAdsChanged: (Boolean) -> Unit,
     onCookieAutoAcceptChanged: (Boolean) -> Unit,
     onPermissionChanged: (SitePermission, Boolean) -> Unit,
     onClearSiteData: () -> Unit,
 ) {
-    val capsuleClearanceBottom =
-        GlideChromeMetrics.BottomMargin +
-            GlideChromeMetrics.CapsuleHeight +
-            GlideChromeMetrics.SheetClearanceAboveCapsule
     val domain = UrlUtils.extractDomain(origin).ifBlank { UrlUtils.extractDomain(tab.url) }
     val scrollState = rememberScrollState()
 
     Surface(
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        tonalElevation = 2.dp,
-        shadowElevation = 8.dp,
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .widthIn(max = 600.dp)
-                .heightIn(max = maxHeight)
-                .testTag("site_settings_sheet"),
+        color = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.fillMaxSize().testTag("site_settings_page"),
     ) {
         Column(
             modifier =
                 Modifier
-                    .fillMaxWidth()
-                    .windowInsetsPadding(WindowInsets.navigationBars)
-                    .verticalScroll(scrollState)
-                    .padding(
-                        start = 20.dp,
-                        end = 20.dp,
-                        top = 12.dp,
-                        bottom = capsuleClearanceBottom,
-                    ),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .fillMaxSize()
+                    .windowInsetsPadding(
+                        WindowInsets.statusBars.union(WindowInsets.navigationBars)
+                    )
         ) {
             SiteSettingsHeader(
                 tab = tab,
@@ -130,22 +110,36 @@ internal fun SiteSettingsSheet(
                 onBack = onBackToTabActions,
             )
 
-            SiteSettingsSectionTitle(stringResource(R.string.settings_section_blocking))
-            SiteAdBlockingCard(
-                blockAds = permissions.blockAds ?: adBlock.adBlockEnabled,
-                cookieAutoAccept = permissions.cookieAutoAccept ?: adBlock.cookieAutoAccept,
-                onBlockAdsChange = onBlockAdsChanged,
-                onCookieAutoAcceptChange = onCookieAutoAcceptChanged,
-            )
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .verticalScroll(scrollState)
+                        .padding(
+                            start = 20.dp,
+                            end = 20.dp,
+                            top = 8.dp,
+                            bottom = 32.dp,
+                        ),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                SiteSettingsSectionTitle(stringResource(R.string.settings_section_blocking))
+                SiteAdBlockingCard(
+                    blockAds = permissions.blockAds ?: adBlock.adBlockEnabled,
+                    cookieAutoAccept = permissions.cookieAutoAccept ?: adBlock.cookieAutoAccept,
+                    onBlockAdsChange = onBlockAdsChanged,
+                    onCookieAutoAcceptChange = onCookieAutoAcceptChanged,
+                )
 
-            SiteSettingsSectionTitle(stringResource(R.string.site_settings_section_storage))
-            StorageCard(onClear = onClearSiteData)
+                SiteSettingsSectionTitle(stringResource(R.string.site_settings_section_storage))
+                StorageCard(onClear = onClearSiteData)
 
-            SiteSettingsSectionTitle(stringResource(R.string.site_settings_section_permissions))
-            PermissionsCard(
-                permissions = permissions,
-                onPermissionChanged = onPermissionChanged,
-            )
+                SiteSettingsSectionTitle(stringResource(R.string.site_settings_section_permissions))
+                PermissionsCard(
+                    permissions = permissions,
+                    onPermissionChanged = onPermissionChanged,
+                )
+            }
         }
     }
 }
@@ -157,7 +151,10 @@ private fun SiteSettingsHeader(
     onBack: () -> Unit,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(
@@ -312,8 +309,16 @@ private fun StorageCard(onClear: () -> Unit) {
             modifier =
                 Modifier.padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            Box(modifier = Modifier.size(32.dp), contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Rounded.DeleteOutline,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = stringResource(R.string.site_settings_clear_storage),

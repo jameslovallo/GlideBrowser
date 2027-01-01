@@ -10,7 +10,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -48,9 +47,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.adblock.AdBlockUiState
-import com.example.data.SitePermission
-import com.example.data.SitePermissions
 import com.example.ui.browser.ActiveSheet
 import com.example.ui.browser.BrowserTab
 import com.example.ui.theme.GlideMotion
@@ -65,8 +61,6 @@ fun BrowserBottomSheetOverlay(
     activeSheet: ActiveSheet,
     tabs: List<BrowserTab>,
     favoriteUrls: Set<String>,
-    sitePermissions: Map<String, SitePermissions>,
-    adBlock: AdBlockUiState,
     onDismiss: () -> Unit,
     onBack: (String) -> Unit,
     onForward: (String) -> Unit,
@@ -74,22 +68,18 @@ fun BrowserBottomSheetOverlay(
     onShare: (BrowserTab) -> Unit,
     onOpenReadingMode: (String) -> Unit,
     onOpenSiteSettings: (String) -> Unit,
-    onBackToTabActions: (String) -> Unit,
-    onSetSitePermission: (String, SitePermission, Boolean) -> Unit,
-    onSetSiteBlockAds: (String, Boolean) -> Unit,
-    onSetSiteCookieAutoAccept: (String, Boolean) -> Unit,
-    onClearSiteData: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val isAnyOpen = activeSheet !is ActiveSheet.None && activeSheet !is ActiveSheet.Settings
+    val isAnyOpen =
+        activeSheet !is ActiveSheet.None &&
+            activeSheet !is ActiveSheet.Settings &&
+            activeSheet !is ActiveSheet.SiteSettings
     val capsuleClearanceBottom =
         GlideChromeMetrics.BottomMargin +
             GlideChromeMetrics.CapsuleHeight +
             GlideChromeMetrics.SheetClearanceAboveCapsule
 
-    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val maxSheetHeight = maxHeight * 0.84f
-
+    Box(modifier = modifier.fillMaxSize()) {
         // Animated scrim: tapping closes whichever modal is open cleanly.
         AnimatedVisibility(
             visible = isAnyOpen,
@@ -223,47 +213,6 @@ fun BrowserBottomSheetOverlay(
             }
         }
 
-        // Site settings sheet opened by tapping the site icon in the tab actions header.
-        val settingsTab =
-            (activeSheet as? ActiveSheet.SiteSettings)?.let { sheet ->
-                tabs.firstOrNull { it.id == sheet.tabId }
-            }
-        AnimatedVisibility(
-            visible = settingsTab != null,
-            enter =
-                slideInVertically(
-                    animationSpec = GlideMotion.offsetSpring(),
-                    initialOffsetY = { it },
-                ) + fadeIn(GlideMotion.effectsSpring()),
-            exit =
-                slideOutVertically(
-                    animationSpec = GlideMotion.offsetSpring(),
-                    targetOffsetY = { it },
-                ) + fadeOut(GlideMotion.effectsSpring()),
-            modifier = Modifier.align(Alignment.BottomCenter),
-        ) {
-            if (settingsTab != null) {
-                val origin = UrlUtils.extractOrigin(settingsTab.url)
-                if (origin != null) {
-                    SiteSettingsSheet(
-                        tab = settingsTab,
-                        origin = origin,
-                        permissions = sitePermissions[origin] ?: SitePermissions(),
-                        adBlock = adBlock,
-                        maxHeight = maxSheetHeight,
-                        onBackToTabActions = { onBackToTabActions(settingsTab.id) },
-                        onBlockAdsChanged = { enabled -> onSetSiteBlockAds(origin, enabled) },
-                        onCookieAutoAcceptChanged = { enabled ->
-                            onSetSiteCookieAutoAccept(origin, enabled)
-                        },
-                        onPermissionChanged = { permission, allowed ->
-                            onSetSitePermission(origin, permission, allowed)
-                        },
-                        onClearSiteData = { onClearSiteData(settingsTab.id) },
-                    )
-                }
-            }
-        }
     }
 }
 

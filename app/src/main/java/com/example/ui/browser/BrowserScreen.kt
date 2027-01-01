@@ -73,13 +73,16 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.SitePermissions
 import com.example.ui.browser.components.BrowserBottomSheetOverlay
 import com.example.ui.browser.components.DockedVideoPane
 import com.example.ui.browser.components.FloatingTabCapsuleDock
 import com.example.ui.browser.components.GlideChromeMetrics
 import com.example.ui.browser.components.ReadingModeOverlay
 import com.example.ui.browser.components.SettingsPage
+import com.example.ui.browser.components.SiteSettingsPage
 import com.example.ui.theme.GlideMotion
+import com.example.web.UrlUtils
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -101,6 +104,7 @@ fun BrowserScreen(
 
     val tabs = uiState.tabs
     val activeTab = uiState.activeTab
+    val activeSheet = uiState.activeSheet
     val dockedVideo = uiState.dockedVideo
     val activeIndex =
         tabs.indexOfFirst { it.id == uiState.activeTabId }.coerceAtLeast(0)
@@ -115,6 +119,8 @@ fun BrowserScreen(
     if (dockedVideo != null) {
         lastRenderedVideo = dockedVideo
     }
+    // Keep the site settings page populated while it slides out.
+    var lastSiteSettingsTabId by remember { mutableStateOf<String?>(null) }
 
     val pagerState =
         rememberPagerState(
@@ -201,14 +207,16 @@ fun BrowserScreen(
         enabled =
             isWebFullscreen ||
                 dockedVideo != null ||
-                uiState.activeSheet !is ActiveSheet.None ||
+                activeSheet !is ActiveSheet.None ||
                 uiState.readingMode !is ReadingModeState.Hidden ||
                 activeTab?.canGoBack == true
     ) {
         when {
             isWebFullscreen -> fullscreenController.hide()
             dockedVideo != null -> viewModel.closeDockedVideo()
-            uiState.activeSheet !is ActiveSheet.None -> viewModel.dismissSheet()
+            activeSheet is ActiveSheet.SiteSettings ->
+                viewModel.openTabActions(activeSheet.tabId)
+            activeSheet !is ActiveSheet.None -> viewModel.dismissSheet()
             uiState.readingMode !is ReadingModeState.Hidden -> viewModel.exitReadingMode()
             activeTab?.canGoBack == true -> viewModel.goBack(activeTab.id)
         }
@@ -290,7 +298,7 @@ fun BrowserScreen(
         val imeInsets = WindowInsets.ime
         val navBarBottom =
             WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-        val isWebImeActive = !isInPictureInPicture && uiState.activeSheet is ActiveSheet.None
+        val isWebImeActive = !isInPictureInPicture && activeSheet is ActiveSheet.None
         val isPageKeyboardVisible by
             remember(isWebImeActive, density, imeInsets) {
                 derivedStateOf { isWebImeActive && imeInsets.getBottom(density) > 0 }
@@ -400,11 +408,9 @@ fun BrowserScreen(
         if (!isInPictureInPicture) {
             // Scrim & behind-the-capsule Tab Actions sheet.
             BrowserBottomSheetOverlay(
-                activeSheet = uiState.activeSheet,
+                activeSheet = activeSheet,
                 tabs = tabs,
                 favoriteUrls = uiState.favoriteUrls,
-                sitePermissions = uiState.sitePermissions,
-                adBlock = uiState.adBlock,
                 onDismiss = viewModel::dismissSheet,
                 onBack = viewModel::goBack,
                 onForward = viewModel::goForward,
@@ -421,11 +427,6 @@ fun BrowserScreen(
                 },
                 onOpenReadingMode = viewModel::requestReadingMode,
                 onOpenSiteSettings = viewModel::openSiteSettings,
-                onBackToTabActions = viewModel::openTabActions,
-                onSetSitePermission = viewModel::setSitePermission,
-                onSetSiteBlockAds = viewModel::setSiteBlockAds,
-                onSetSiteCookieAutoAccept = viewModel::setSiteCookieAutoAccept,
-                onClearSiteData = viewModel::clearSiteData,
             )
 
             // Snackbar positioned cleanly above the floating capsule dock.
@@ -442,9 +443,10 @@ fun BrowserScreen(
 
             // Floating Tab Capsule / URL Bar + Plus/Close Button rendered ABOVE the scrim and tab sheet.
             if (uiState.isInitialized) {
-                val urlSheet = uiState.activeSheet as? ActiveSheet.NewTabUrl
-                val tabActionsTabId =
-                    (uiState.activeSheet as? ActiveSheet.TabActions)?.tabId
+                val urlSheet = activeSheet as? ActiveSheet.NewTabUrl
+                val tabActionsTabId = (activeSheet as? ActiveSheet.TabActions)?.tabId
+                val siteSettingsTabId = (activeSheet as? ActiveSheet.SiteSettings)?.tabId
+                if (siteSettingsTabId != null) lastSiteSettingsTabId = siteSettingsTabId
                 FloatingTabCapsuleDock(
                     tabs = tabs,
                     activeTabId = uiState.activeTabId.orEmpty(),
@@ -455,9 +457,7 @@ fun BrowserScreen(
                     isVisible = true,
                     showCapsule = activeTab != null,
                     isUrlSheetOpen = urlSheet != null,
-                    isSheetOpen =
-                        uiState.activeSheet is ActiveSheet.TabActions ||
-                            uiState.activeSheet is ActiveSheet.SiteSettings,
+                    isSheetOpen = activeSheet is ActiveSheet.TabActions,
                     isTabActionsOpen = tabActionsTabId != null,
                     urlInitialText = urlSheet?.initialText.orEmpty(),
                     onTabClick = viewModel::selectTab,
@@ -542,6 +542,45 @@ fun BrowserScreen(
                         onMoveFavoriteToFolder = viewModel::moveFavoriteToFolder,
                         onCreateFolderAndMoveFavorite = viewModel::createFolderAndMoveFavorite,
                     )
+                }
+
+                // Full-screen site settings page opened from the tab actions sheet.
+                AnimatedVisibility(
+                    visible = siteSettingsTabId != null,
+                    enter =
+                        slideInVertically(
+                            animationSpec = GlideMotion.offsetSpring(),
+                            initialOffsetY = { it },
+                        ) + fadeIn(GlideMotion.effectsSpring()),
+                    exit =
+                        slideOutVertically(
+                            animationSpec = GlideMotion.offsetSpring(),
+                            targetOffsetY = { it },
+                        ) + fadeOut(GlideMotion.effectsSpring()),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    val settingsTab =
+                        tabs.firstOrNull { it.id == (siteSettingsTabId ?: lastSiteSettingsTabId) }
+                    val origin = settingsTab?.let { UrlUtils.extractOrigin(it.url) }
+                    if (settingsTab != null && origin != null) {
+                        SiteSettingsPage(
+                            tab = settingsTab,
+                            origin = origin,
+                            permissions = uiState.sitePermissions[origin] ?: SitePermissions(),
+                            adBlock = uiState.adBlock,
+                            onBackToTabActions = { viewModel.openTabActions(settingsTab.id) },
+                            onBlockAdsChanged = { enabled ->
+                                viewModel.setSiteBlockAds(origin, enabled)
+                            },
+                            onCookieAutoAcceptChanged = { enabled ->
+                                viewModel.setSiteCookieAutoAccept(origin, enabled)
+                            },
+                            onPermissionChanged = { permission, allowed ->
+                                viewModel.setSitePermission(origin, permission, allowed)
+                            },
+                            onClearSiteData = { viewModel.clearSiteData(settingsTab.id) },
+                        )
+                    }
                 }
 
             }

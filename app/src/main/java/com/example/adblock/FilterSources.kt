@@ -20,40 +20,29 @@ data class FilterListSource(
 val DEFAULT_FILTER_SOURCES: List<FilterListSource> =
     listOf(
         FilterListSource(
-            id = "ublock-filters",
-            title = "uBlock filters",
-            url = "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters.txt",
-            group = FilterGroup.AD,
-        ),
-        FilterListSource(
-            id = "ublock-privacy",
-            title = "uBlock filters – Privacy",
-            url = "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/privacy.txt",
-            group = FilterGroup.AD,
-        ),
-        FilterListSource(
-            id = "ublock-unbreak",
-            title = "uBlock filters – Unbreak",
-            url = "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/unbreak.txt",
-            group = FilterGroup.AD,
-        ),
-        FilterListSource(
-            id = "ublock-quick-fixes",
-            title = "uBlock filters – Quick fixes",
-            url = "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/quick-fixes.txt",
-            group = FilterGroup.AD,
-        ),
-        FilterListSource(
             id = "easylist",
             title = "EasyList",
             url = "https://easylist.to/easylist/easylist.txt",
             group = FilterGroup.AD,
         ),
         FilterListSource(
+            id = "easylist-cookie",
+            title = "EasyList Cookie",
+            url =
+                "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/thirdparties/easylist/easylist-cookies.txt",
+            group = FilterGroup.COOKIE,
+        ),
+        FilterListSource(
             id = "peter-lowe",
             title = "Peter Lowe's list",
             url =
                 "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=0&mimetype=plaintext",
+            group = FilterGroup.AD,
+        ),
+        FilterListSource(
+            id = "ublock-filters",
+            title = "uBlock filters",
+            url = "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters.txt",
             group = FilterGroup.AD,
         ),
         FilterListSource(
@@ -64,10 +53,21 @@ val DEFAULT_FILTER_SOURCES: List<FilterListSource> =
             group = FilterGroup.COOKIE,
         ),
         FilterListSource(
-            id = "easylist-cookie",
-            title = "EasyList Cookie",
-            url =
-                "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/thirdparties/easylist/easylist-cookies.txt",
-            group = FilterGroup.COOKIE,
+            id = "ublock-privacy",
+            title = "uBlock filters – Privacy",
+            url = "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/privacy.txt",
+            group = FilterGroup.AD,
+        ),
+        FilterListSource(
+            id = "ublock-quick-fixes",
+            title = "uBlock filters – Quick fixes",
+            url = "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/quick-fixes.txt",
+            group = FilterGroup.AD,
+        ),
+        FilterListSource(
+            id = "ublock-unbreak",
+            title = "uBlock filters – Unbreak",
+            url = "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/unbreak.txt",
+            group = FilterGroup.AD,
         ),
     )

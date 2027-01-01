@@ -40,13 +40,19 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Bookmarks
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Cookie
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -77,6 +83,8 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.adblock.AdBlockUiState
 import com.example.adblock.DEFAULT_FILTER_SOURCES
+import com.example.adblock.FilterGroup
+import com.example.adblock.FilterListSource
 import com.example.data.FavoriteEntity
 import com.example.data.FavoriteFolderEntity
 import com.example.data.TopLevelFavoriteItem
@@ -427,6 +435,14 @@ private fun FilterListsCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            Box(modifier = Modifier.size(32.dp), contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Rounded.Update,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = stringResource(R.string.settings_last_updated),
@@ -502,6 +518,14 @@ private fun FilterListsCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            Box(modifier = Modifier.size(32.dp), contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Rounded.FilterList,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = stringResource(R.string.settings_section_filter_lists),
@@ -536,6 +560,7 @@ private fun FilterListsCard(
                 for (source in DEFAULT_FILTER_SOURCES) {
                     SettingsDivider()
                     FilterListToggleRow(
+                        icon = filterListIcon(source),
                         title = source.title,
                         checked = source.id in state.enabledFilterListIds,
                         onCheckedChange = { enabled ->
@@ -549,8 +574,17 @@ private fun FilterListsCard(
     }
 }
 
+private fun filterListIcon(source: FilterListSource): ImageVector =
+    when {
+        source.group == FilterGroup.COOKIE -> Icons.Rounded.Cookie
+        source.id == "ublock-privacy" -> Icons.Rounded.Lock
+        source.id == "peter-lowe" -> Icons.Rounded.Public
+        else -> Icons.Rounded.FilterList
+    }
+
 @Composable
 private fun FilterListToggleRow(
+    icon: ImageVector,
     title: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
@@ -570,6 +604,14 @@ private fun FilterListToggleRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        Box(modifier = Modifier.size(32.dp), contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(22.dp),
+            )
+        }
         Text(
             text = title,
             style = MaterialTheme.typography.bodyLarge,
@@ -595,7 +637,16 @@ private fun UpdateIntervalRow(
                     .testTag("settings_update_interval")
                     .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            Box(modifier = Modifier.size(32.dp), contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Rounded.Timer,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
             Text(
                 text = stringResource(R.string.settings_update_schedule),
                 style = MaterialTheme.typography.bodyLarge,
@@ -618,6 +669,14 @@ private fun UpdateIntervalRow(
             for (hours in listOf(6, 12, 24, 168)) {
                 DropdownMenuItem(
                     text = { Text(stringResource(intervalLabelRes(hours))) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector =
+                                if (hours == intervalHours) Icons.Rounded.Check
+                                else Icons.Rounded.Timer,
+                            contentDescription = null,
+                        )
+                    },
                     onClick = {
                         menuOpen = false
                         onUpdateIntervalChange(hours)
