@@ -3,12 +3,15 @@ package com.example.ui.browser
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.DownloadManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.view.MotionEvent
@@ -18,6 +21,7 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
+import android.webkit.MimeTypeMap
 import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -28,6 +32,7 @@ import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateDpAsState
@@ -413,6 +418,43 @@ fun GlideWebViewPager(
             onPullRefreshTriggered = { latestOnPullRefresh() }
             this.onPlayingVideoLongPressed = { rawJson, userAgent ->
                 latestOnPlayingVideoLongPressed(tabId, rawJson, userAgent)
+            }
+
+            setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
+                val startDownload = {
+                    enqueueDownload(
+                        context = permissionContext,
+                        url = url,
+                        userAgent = userAgent ?: ownerWebView.settings.userAgentString,
+                        referer = ownerWebView.topPageUrl ?: ownerWebView.url,
+                        contentDisposition = contentDisposition,
+                        mimeType = mimetype,
+                    )
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startDownload()
+                } else {
+                    // Public Downloads needs the legacy storage permission before Android 10.
+                    val storagePermission = Manifest.permission.WRITE_EXTERNAL_STORAGE
+                    ensureRuntimePermissions(
+                        permissions = listOf(storagePermission),
+                        isGranted = {
+                            ContextCompat.checkSelfPermission(permissionContext, storagePermission) ==
+                                PackageManager.PERMISSION_GRANTED
+                        },
+                    ) { granted ->
+                        if (granted) {
+                            startDownload()
+                        } else {
+                            Toast.makeText(
+                                    permissionContext,
+                                    R.string.download_permission_denied,
+                                    Toast.LENGTH_SHORT,
+                                )
+                                .show()
+                        }
+                    }
+                }
             }
 
             webChromeClient =
@@ -917,6 +959,132 @@ fun GlideWebViewPager(
             }
         }
     }
+}
+
+/** Starts a system download that saves the file to the public Downloads folder. */
+@Suppress("DEPRECATION")
+private fun enqueueDownload(
+    context: Context,
+    url: String,
+    userAgent: String?,
+    referer: String?,
+    contentDisposition: String?,
+    mimeType: String?,
+) {
+    val uri = runCatching { Uri.parse(url) }.getOrNull()
+    val scheme = uri?.scheme?.lowercase()
+    if (uri == null || (scheme != "http" && scheme != "https")) {
+        showDownloadToast(context, R.string.download_failed)
+        return
+    }
+    val manager =
+        context.applicationContext.getSystemService(Context.DOWNLOAD_SERVICE) as?
+            DownloadManager
+    if (manager == null) {
+        showDownloadToast(context, R.string.download_failed)
+        return
+    }
+    val fileName = resolveDownloadFileName(url, contentDisposition, mimeType)
+    val request =
+        DownloadManager.Request(uri)
+            .setTitle(fileName)
+            .setNotificationVisibility(
+                DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED
+            )
+            .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+    val normalizedMime = mimeType?.substringBefore(';')?.trim().orEmpty()
+    if (normalizedMime.isNotEmpty() && normalizedMime != "application/octet-stream") {
+        request.setMimeType(normalizedMime)
+    }
+    if (!userAgent.isNullOrBlank()) {
+        request.addRequestHeader("User-Agent", userAgent)
+    }
+    if (!referer.isNullOrBlank() && referer != url) {
+        request.addRequestHeader("Referer", referer)
+    }
+    val cookies = runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()
+    if (!cookies.isNullOrBlank()) {
+        request.addRequestHeader("Cookie", cookies)
+    }
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+        request.allowScanningByMediaScanner()
+    }
+    val started =
+        runCatching { manager.enqueue(request) }.isSuccess
+    showDownloadToast(
+        context,
+        if (started) R.string.download_started else R.string.download_failed,
+    )
+}
+
+private fun showDownloadToast(context: Context, messageRes: Int) {
+    Toast.makeText(context.applicationContext, messageRes, Toast.LENGTH_SHORT).show()
+}
+
+private fun resolveDownloadFileName(
+    url: String,
+    contentDisposition: String?,
+    mimeType: String?,
+): String {
+    val fromHeader = parseContentDispositionFileName(contentDisposition)
+    val fromUrl = runCatching { Uri.parse(url).lastPathSegment }.getOrNull()
+    val candidate = sanitizeDownloadFileName(fromHeader ?: fromUrl.orEmpty())
+    if (!candidate.contains('.')) {
+        val extension =
+            mimeType
+                ?.substringBefore(';')
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
+        if (!extension.isNullOrBlank()) {
+            return "$candidate.$extension"
+        }
+    }
+    return candidate
+}
+
+private fun parseContentDispositionFileName(header: String?): String? {
+    if (header.isNullOrBlank()) return null
+    val encoded =
+        Regex("""filename\*\s*=\s*[^']*'[^']*'([^;]+)""", RegexOption.IGNORE_CASE)
+            .find(header)
+            ?.groupValues
+            ?.getOrNull(1)
+            ?.trim()
+            ?.trim('"')
+    if (!encoded.isNullOrBlank()) {
+        val decoded = runCatching { Uri.decode(encoded) }.getOrDefault(encoded)
+        if (decoded.isNotBlank()) return decoded
+    }
+    val quoted =
+        Regex("""filename\s*=\s*"([^"]*)"""", RegexOption.IGNORE_CASE)
+            .find(header)
+            ?.groupValues
+            ?.getOrNull(1)
+    if (!quoted.isNullOrBlank()) return quoted
+    return Regex("""filename\s*=\s*([^;]+)""", RegexOption.IGNORE_CASE)
+        .find(header)
+        ?.groupValues
+        ?.getOrNull(1)
+        ?.trim()
+        ?.trim('"')
+        ?.takeIf { it.isNotBlank() }
+}
+
+private fun sanitizeDownloadFileName(raw: String): String {
+    var name =
+        raw.substringAfterLast('/')
+            .substringAfterLast('\\')
+            .replace(Regex("""[\\/:*?"<>|\u0000-\u001F]"""), "_")
+            .trim()
+            .trim('.')
+    if (name.isEmpty()) name = "download"
+    if (name.length > 120) {
+        val dot = name.lastIndexOf('.')
+        val extension = if (dot in 1..10) name.substring(dot) else ""
+        name = name.take(120 - extension.length) + extension
+    }
+    return name
 }
 
 private fun blockedResourceResponse(): WebResourceResponse =

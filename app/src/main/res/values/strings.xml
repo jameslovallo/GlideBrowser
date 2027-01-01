@@ -43,6 +43,9 @@
     <string name="tab_icon_content_desc">Site icon</string>
     <string name="pull_to_refresh_desc">Pull down to reload</string>
     <string name="error_blocked_scheme">Only http and https links are supported.</string>
+    <string name="download_started">Download started</string>
+    <string name="download_failed">Could not start the download</string>
+    <string name="download_permission_denied">Storage access is needed to download files</string>
     <string name="error_page_title">Page unavailable</string>
     <string name="error_page_retry">Try again</string>
     <string name="action_cast_video">Cast video</string>
