@@ -32,6 +32,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.BottomAppBarDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -226,11 +227,24 @@ fun BrowserScreen(
         val density = LocalDensity.current
         val imeInsets = WindowInsets.ime
         val zeroInsets = remember { WindowInsets(0, 0, 0, 0) }
+        val navBarBottom =
+            WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val isWebImeActive = !isInPictureInPicture && uiState.activeSheet is ActiveSheet.None
         val isPageKeyboardVisible by
             remember(isWebImeActive, density, imeInsets) {
                 derivedStateOf { isWebImeActive && imeInsets.getBottom(density) > 0 }
             }
+        val targetBottomReserve =
+            if (!isInPictureInPicture && !isPageKeyboardVisible) {
+                GlideChromeMetrics.BottomAppBarReservedHeight + navBarBottom
+            } else {
+                0.dp
+            }
+        val animatedBottomReserve by animateDpAsState(
+            targetValue = targetBottomReserve,
+            animationSpec = GlideMotion.spatialFastSpring(),
+            label = "bottomBarReserve",
+        )
 
         Column(
             modifier =
@@ -316,6 +330,17 @@ fun BrowserScreen(
                     )
                 }
             }
+
+            if (animatedBottomReserve > 0.dp) {
+                Spacer(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .height(animatedBottomReserve)
+                            .background(BottomAppBarDefaults.containerColor)
+                            .testTag("fixed_page_bottom_bar_space")
+                )
+            }
         }
 
         if (!isInPictureInPicture) {
@@ -358,10 +383,7 @@ fun BrowserScreen(
                         .align(Alignment.BottomCenter)
                         .windowInsetsPadding(WindowInsets.navigationBars)
                         .padding(
-                            bottom =
-                                GlideChromeMetrics.BottomMargin +
-                                    GlideChromeMetrics.CapsuleHeight +
-                                    16.dp
+                            bottom = GlideChromeMetrics.BottomAppBarReservedHeight + 12.dp
                         ),
             )
 
@@ -375,14 +397,12 @@ fun BrowserScreen(
                     favorites = uiState.favorites,
                     favoriteFolders = uiState.favoriteFolders,
                     favoriteIcons = uiState.favoriteIcons,
-                    isVisible =
-                        !isPageKeyboardVisible &&
-                            (uiState.isBottomChromeVisible ||
-                                uiState.activeSheet !is ActiveSheet.None ||
-                                activeTab == null ||
-                                activeTab.isFixedHeight),
+                    isVisible = !isPageKeyboardVisible,
                     showCapsule = activeTab != null,
                     isUrlSheetOpen = urlSheet != null,
+                    isSheetOpen =
+                        uiState.activeSheet is ActiveSheet.TabActions ||
+                            uiState.activeSheet is ActiveSheet.SiteSettings,
                     urlInitialText = urlSheet?.initialText.orEmpty(),
                     onTabClick = viewModel::selectTab,
                     onTabLongPress = viewModel::openUrlForTab,

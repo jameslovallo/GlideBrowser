@@ -35,25 +35,20 @@ import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.WifiOff
-import androidx.compose.material3.BottomAppBarDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -1011,19 +1006,6 @@ fun GlideWebViewPager(
         modifier = modifier.fillMaxSize(),
     ) { pageIndex ->
         val tab = tabs.getOrNull(pageIndex) ?: return@HorizontalPager
-        val navBarBottom =
-            WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-        val targetBottomReserve =
-            if (tab.isFixedHeight && !isImeOpen) {
-                GlideChromeMetrics.BottomAppBarReservedHeight + navBarBottom
-            } else {
-                0.dp
-            }
-        val animatedBottomReserve by animateDpAsState(
-            targetValue = targetBottomReserve,
-            animationSpec = GlideMotion.spatialFastSpring(),
-            label = "fixedPageBottomReserve",
-        )
 
         Column(modifier = Modifier.fillMaxSize()) {
             Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
@@ -1125,17 +1107,6 @@ fun GlideWebViewPager(
                         trackColor = Color.Transparent,
                     )
                 }
-            }
-
-            if (animatedBottomReserve > 0.dp) {
-                Box(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .height(animatedBottomReserve)
-                            .background(BottomAppBarDefaults.containerColor)
-                            .testTag("fixed_page_bottom_bar_space")
-                )
             }
         }
     }

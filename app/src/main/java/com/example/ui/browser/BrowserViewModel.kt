@@ -899,37 +899,9 @@ class BrowserViewModel(
 
     fun onWebScrollChanged(tabId: String, scrollY: Int, deltaY: Int) {
         if (tabId != _uiState.value.activeTabId) return
-        val active = _uiState.value.tabs.firstOrNull { it.id == tabId }
         updateTab(tabId, persist = false) { it.copy(scrollY = scrollY) }
-
-        val state = _uiState.value
-        if (
-            state.activeSheet !is ActiveSheet.None ||
-                state.readingMode !is ReadingModeState.Hidden ||
-                active?.isFixedHeight == true
-        ) {
-            return
-        }
-
-        if (scrollY <= 16) {
-            accumulatedScrollDelta = 0
-            if (!state.isBottomChromeVisible) {
-                _uiState.update { it.copy(isBottomChromeVisible = true) }
-            }
-            return
-        }
-
-        if ((deltaY > 0 && accumulatedScrollDelta < 0) || (deltaY < 0 && accumulatedScrollDelta > 0)) {
-            accumulatedScrollDelta = 0
-        }
-        accumulatedScrollDelta += deltaY
-
-        if (accumulatedScrollDelta > hideThresholdPx && state.isBottomChromeVisible) {
-            _uiState.update { it.copy(isBottomChromeVisible = false) }
-            accumulatedScrollDelta = 0
-        } else if (accumulatedScrollDelta < showThresholdPx && !state.isBottomChromeVisible) {
+        if (!_uiState.value.isBottomChromeVisible) {
             _uiState.update { it.copy(isBottomChromeVisible = true) }
-            accumulatedScrollDelta = 0
         }
     }
 

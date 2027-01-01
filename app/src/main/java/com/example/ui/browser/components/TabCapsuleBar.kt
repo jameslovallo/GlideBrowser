@@ -57,9 +57,11 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.BottomAppBarDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -70,6 +72,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -141,6 +144,7 @@ fun FloatingTabCapsuleDock(
     isVisible: Boolean,
     showCapsule: Boolean,
     isUrlSheetOpen: Boolean,
+    isSheetOpen: Boolean = false,
     urlInitialText: String,
     onTabClick: (String) -> Unit,
     onTabLongPress: (String) -> Unit,
@@ -167,12 +171,43 @@ fun FloatingTabCapsuleDock(
 
     val density = LocalDensity.current
     val imeVisible = WindowInsets.ime.getBottom(density) > 0
+    val isToolbarDocked = !isUrlSheetOpen && !isSheetOpen
     val bottomPadding by animateDpAsState(
         targetValue =
-            if (isUrlSheetOpen && imeVisible) 10.dp
-            else GlideChromeMetrics.BottomMargin,
+            when {
+                isUrlSheetOpen && imeVisible -> 10.dp
+                isToolbarDocked -> 14.dp
+                else -> GlideChromeMetrics.BottomMargin
+            },
         animationSpec = GlideMotion.spatialFastSpring(),
         label = "dockBottomPadding",
+    )
+    val topPadding by animateDpAsState(
+        targetValue = if (isToolbarDocked) 14.dp else 0.dp,
+        animationSpec = GlideMotion.spatialFastSpring(),
+        label = "dockTopPadding",
+    )
+    val toolbarBgColor by animateColorAsState(
+        targetValue =
+            if (isToolbarDocked) BottomAppBarDefaults.containerColor
+            else Color.Transparent,
+        animationSpec = GlideMotion.effectsSpring(),
+        label = "dockToolbarBgColor",
+    )
+    val dividerAlpha by animateFloatAsState(
+        targetValue = if (isToolbarDocked && isVisible) 0.35f else 0f,
+        animationSpec = GlideMotion.effectsSpring(),
+        label = "dockDividerAlpha",
+    )
+    val chromeShadowElevation by animateDpAsState(
+        targetValue = if (isToolbarDocked) 0.dp else 6.dp,
+        animationSpec = GlideMotion.spatialFastSpring(),
+        label = "dockShadowElevation",
+    )
+    val chromeTonalElevation by animateDpAsState(
+        targetValue = if (isToolbarDocked) 2.dp else 3.dp,
+        animationSpec = GlideMotion.spatialFastSpring(),
+        label = "dockTonalElevation",
     )
 
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -209,22 +244,37 @@ fun FloatingTabCapsuleDock(
         label = "capsuleColor",
     )
 
-    Column(
+    Box(
         modifier =
             modifier
                 .fillMaxWidth()
-                .widthIn(max = 600.dp)
-                .windowInsetsPadding(
-                    if (isUrlSheetOpen) WindowInsets.ime.union(WindowInsets.navigationBars)
-                    else WindowInsets.navigationBars
-                )
-                .padding(bottom = bottomPadding)
                 .graphicsLayer {
                     this.alpha = alpha
                     this.translationY = translationY
-                },
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+                }
+                .background(toolbarBgColor)
+                .testTag("bottom_navigation_toolbar"),
+        contentAlignment = Alignment.BottomCenter,
     ) {
+        if (dividerAlpha > 0.01f) {
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = dividerAlpha),
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
+        }
+
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 600.dp)
+                    .windowInsetsPadding(
+                        if (isUrlSheetOpen) WindowInsets.ime.union(WindowInsets.navigationBars)
+                        else WindowInsets.navigationBars
+                    )
+                    .padding(top = topPadding, bottom = bottomPadding),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
         // Floating favorites strip transitions in sync with the URL bar and Close button.
         val validFolderIds =
             remember(favoriteFolders) { favoriteFolders.mapTo(hashSetOf()) { it.id } }
@@ -327,8 +377,8 @@ fun FloatingTabCapsuleDock(
                                 ),
                         shape = CircleShape,
                         color = capsuleColor,
-                        tonalElevation = 3.dp,
-                        shadowElevation = 6.dp,
+                        tonalElevation = chromeTonalElevation,
+                        shadowElevation = chromeShadowElevation,
                     ) {
                         AnimatedContent(
                             targetState = isUrlSheetOpen,
@@ -405,7 +455,10 @@ fun FloatingTabCapsuleDock(
                     }
                 },
                 onLongClick = onPlusButtonLongClick,
+                tonalElevation = chromeTonalElevation,
+                shadowElevation = chromeShadowElevation,
             )
+        }
         }
     }
 
@@ -842,8 +895,9 @@ private fun TabCapsuleStrip(
                     )
             }
 
-        val pillOffsetX: Dp =
-            if (count <= 1) 0.dp else (inactiveWidth + itemSpacing) * clampedProgress
+        val pillOffsetPx =
+            if (count <= 1) 0f
+            else with(density) { ((inactiveWidth + itemSpacing) * clampedProgress).toPx() }
 
         Box(modifier = stripModifier) {
             // Single continuous sliding pill indicator locked 1:1 with HorizontalPager progress.
@@ -851,7 +905,7 @@ private fun TabCapsuleStrip(
                 Box(
                     modifier =
                         Modifier
-                            .offset(x = pillOffsetX)
+                            .graphicsLayer { translationX = pillOffsetPx }
                             .width(activeWidth)
                             .fillMaxHeight()
                             .clip(CircleShape)
@@ -865,17 +919,21 @@ private fun TabCapsuleStrip(
                 horizontalArrangement = Arrangement.spacedBy(itemSpacing),
             ) {
                 tabs.forEachIndexed { index, tab ->
-                    val focus = (1f - abs(index - clampedProgress)).coerceIn(0f, 1f)
-                    val itemWidth = if (count <= 1) totalWidth else lerp(inactiveWidth, activeWidth, focus)
-                    TabCapsuleItem(
-                        tab = tab,
-                        isActive = tab.id == activeTabId,
-                        focusFraction = focus,
-                        interactive = interactive,
-                        onClick = { onTabClick(tab.id) },
-                        onLongPress = { onTabLongPress(tab.id) },
-                        modifier = Modifier.width(itemWidth).fillMaxHeight(),
-                    )
+                    key(tab.id) {
+                        val focus = (1f - abs(index - clampedProgress)).coerceIn(0f, 1f)
+                        val itemWidth =
+                            if (count <= 1) totalWidth else lerp(inactiveWidth, activeWidth, focus)
+                        TabCapsuleItem(
+                            tab = tab,
+                            isActive = tab.id == activeTabId,
+                            focusFraction = focus,
+                            inactiveWidth = inactiveWidth,
+                            interactive = interactive,
+                            onClick = { onTabClick(tab.id) },
+                            onLongPress = { onTabLongPress(tab.id) },
+                            modifier = Modifier.width(itemWidth).fillMaxHeight(),
+                        )
+                    }
                 }
             }
         }
@@ -888,12 +946,14 @@ private fun TabCapsuleItem(
     tab: BrowserTab,
     isActive: Boolean,
     focusFraction: Float,
+    inactiveWidth: Dp,
     interactive: Boolean,
     onClick: () -> Unit,
     onLongPress: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
     val newTabLabel = stringResource(R.string.new_tab_title)
     val displayTitle =
         when {
@@ -916,7 +976,16 @@ private fun TabCapsuleItem(
             stringResource(R.string.tab_inactive_content_desc_fmt, displayTitle)
         }
 
-    val horizontalPadding = lerp(0.dp, 14.dp, focusFraction)
+    val iconSize = 20.dp
+    val activeIconStart = 14.dp
+    val iconTitleGap = 10.dp
+    val activeEndPadding = 14.dp
+    val inactiveIconStart =
+        if (inactiveWidth > iconSize) (inactiveWidth - iconSize) / 2 else activeIconStart
+    val iconStartDp = lerp(inactiveIconStart, activeIconStart, focusFraction)
+    val iconOffsetPx = with(density) { iconStartDp.toPx() }
+    val titleShiftPx = with(density) { (iconStartDp - activeIconStart).toPx() }
+    val titleAlpha = ((focusFraction - 0.25f) / 0.75f).coerceIn(0f, 1f)
 
     Box(
         modifier =
@@ -931,37 +1000,37 @@ private fun TabCapsuleItem(
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         onLongPress()
                     },
-                )
-                .padding(horizontal = horizontalPadding),
-        contentAlignment = if (focusFraction > 0.35f) Alignment.CenterStart else Alignment.Center,
+                ),
+        contentAlignment = Alignment.CenterStart,
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement =
-                if (focusFraction > 0.35f) Arrangement.Start else Arrangement.Center,
-            modifier = if (focusFraction > 0.35f) Modifier.fillMaxWidth() else Modifier,
-        ) {
-            SiteIconBadge(
-                bitmap = tab.iconBitmap,
-                isLoading = tab.isLoading && !tab.isNewTab,
-                tint = contentColor,
-                size = 20.dp,
-            )
+        // Keep icon and title as independent siblings so title appearance never shifts the icon.
+        SiteIconBadge(
+            bitmap = tab.iconBitmap,
+            isLoading = tab.isLoading && !tab.isNewTab,
+            tint = contentColor,
+            size = iconSize,
+            modifier = Modifier.graphicsLayer { translationX = iconOffsetPx },
+        )
 
-            if (focusFraction > 0.15f) {
-                Spacer(modifier = Modifier.width(lerp(0.dp, 10.dp, focusFraction)))
-                Text(
-                    text = displayTitle,
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
-                    color = contentColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier =
-                        Modifier.weight(1f).graphicsLayer {
-                            alpha = ((focusFraction - 0.15f) / 0.85f).coerceIn(0f, 1f)
+        if (titleAlpha > 0f) {
+            Text(
+                text = displayTitle,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            start = activeIconStart + iconSize + iconTitleGap,
+                            end = activeEndPadding,
+                        )
+                        .graphicsLayer {
+                            translationX = titleShiftPx
+                            alpha = titleAlpha
                         },
-                )
-            }
+            )
         }
     }
 }
@@ -1023,6 +1092,8 @@ private fun DockActionButton(
     interactive: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    tonalElevation: Dp = 3.dp,
+    shadowElevation: Dp = 6.dp,
 ) {
     val haptic = LocalHapticFeedback.current
     val containerColor by animateColorAsState(
@@ -1044,8 +1115,8 @@ private fun DockActionButton(
     Surface(
         shape = CircleShape,
         color = containerColor,
-        tonalElevation = 3.dp,
-        shadowElevation = 6.dp,
+        tonalElevation = tonalElevation,
+        shadowElevation = shadowElevation,
         modifier =
             Modifier
                 .size(GlideChromeMetrics.CapsuleHeight)
