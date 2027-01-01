@@ -51,8 +51,20 @@ class AdBlocker private constructor(context: Context) {
         updateSnapshot()
         ensureScheduled(recreate = false)
         scope.launch {
+            cleanupRemovedLists()
             loadEnginesFromDisk()
             maybeUpdateOnLaunch()
+        }
+    }
+
+    private fun cleanupRemovedLists() {
+        val dir = listsDir()
+        listOf("easyprivacy").forEach { id ->
+            File(dir, "$id.txt").delete()
+            File(dir, "$id.txt.tmp").delete()
+            if (prefs.contains(KEY_FILTER_LIST_PREFIX + id)) {
+                prefs.edit().remove(KEY_FILTER_LIST_PREFIX + id).apply()
+            }
         }
     }
 

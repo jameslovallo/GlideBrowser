@@ -3,6 +3,7 @@ package com.example.ui.browser
 import android.graphics.Bitmap
 import com.example.adblock.AdBlockUiState
 import com.example.data.FavoriteEntity
+import com.example.data.FavoriteFolderEntity
 import com.example.data.SitePermissions
 import com.example.web.UrlUtils
 
@@ -87,6 +88,7 @@ data class BrowserUiState(
     val activeSheet: ActiveSheet = ActiveSheet.None,
     val isBottomChromeVisible: Boolean = true,
     val favorites: List<FavoriteEntity> = emptyList(),
+    val favoriteFolders: List<FavoriteFolderEntity> = emptyList(),
     val favoriteIcons: Map<String, Bitmap> = emptyMap(),
     val readingMode: ReadingModeState = ReadingModeState.Hidden,
     val readingFontScale: Float = 1.0f,

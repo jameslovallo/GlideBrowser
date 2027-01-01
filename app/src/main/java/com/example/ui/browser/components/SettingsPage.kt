@@ -1,6 +1,13 @@
 package com.example.ui.browser.components
 
+import android.graphics.Bitmap
 import android.text.format.Formatter
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,8 +32,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.Cookie
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
@@ -61,6 +70,9 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.adblock.AdBlockUiState
 import com.example.adblock.DEFAULT_FILTER_SOURCES
+import com.example.data.FavoriteEntity
+import com.example.data.FavoriteFolderEntity
+import com.example.ui.theme.GlideMotion
 import java.text.DateFormat
 import java.text.NumberFormat
 import java.util.Date
@@ -69,6 +81,9 @@ import java.util.Date
 @Composable
 internal fun SettingsPage(
     state: AdBlockUiState,
+    favorites: List<FavoriteEntity>,
+    favoriteFolders: List<FavoriteFolderEntity>,
+    favoriteIcons: Map<String, Bitmap>,
     onBack: () -> Unit,
     onAdBlockEnabledChange: (Boolean) -> Unit,
     onCookieAutoAcceptChange: (Boolean) -> Unit,
@@ -78,99 +93,227 @@ internal fun SettingsPage(
     onFilterListEnabledChange: (String, Boolean) -> Unit,
     cacheSizeBytes: Long,
     onClearCache: () -> Unit,
+    onRenameFavorite: (url: String, newTitle: String) -> Unit,
+    onRemoveFavorite: (url: String) -> Unit,
+    onReorderFavorites: (orderedIds: List<Long>) -> Unit,
+    onCreateFavoriteFolder: (name: String) -> Unit,
+    onRenameFavoriteFolder: (folderId: String, newName: String) -> Unit,
+    onDeleteFavoriteFolder: (folderId: String) -> Unit,
+    onReorderFavoriteFolders: (orderedIds: List<String>) -> Unit,
+    onMoveFavoriteToFolder: (favoriteId: Long, folderId: String?) -> Unit,
+    onCreateFolderAndMoveFavorite: (folderName: String, favoriteId: Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.surface,
-        modifier = modifier.fillMaxSize().testTag("settings_page"),
-    ) {
-        Column(
+    var showFavoritesManager by remember { mutableStateOf(false) }
+
+    AnimatedContent(
+        targetState = showFavoritesManager,
+        transitionSpec = {
+            if (targetState) {
+                (slideInHorizontally(GlideMotion.spatialFastSpring()) { it / 3 } +
+                        fadeIn(GlideMotion.effectsSpring()))
+                    .togetherWith(
+                        slideOutHorizontally(GlideMotion.spatialFastSpring()) { -it / 5 } +
+                            fadeOut(GlideMotion.effectsSpring())
+                    )
+            } else {
+                (slideInHorizontally(GlideMotion.spatialFastSpring()) { -it / 5 } +
+                        fadeIn(GlideMotion.effectsSpring()))
+                    .togetherWith(
+                        slideOutHorizontally(GlideMotion.spatialFastSpring()) { it / 3 } +
+                            fadeOut(GlideMotion.effectsSpring())
+                    )
+            }
+        },
+        label = "settingsSubPage",
+        modifier = modifier.fillMaxSize(),
+    ) { managingFavorites ->
+        if (managingFavorites) {
+            FavoritesSettingsScreen(
+                favorites = favorites,
+                folders = favoriteFolders,
+                favoriteIcons = favoriteIcons,
+                onBack = { showFavoritesManager = false },
+                onRenameFavorite = onRenameFavorite,
+                onRemoveFavorite = onRemoveFavorite,
+                onReorderFavorites = onReorderFavorites,
+                onCreateFolder = onCreateFavoriteFolder,
+                onRenameFolder = onRenameFavoriteFolder,
+                onDeleteFolder = onDeleteFavoriteFolder,
+                onReorderFolders = onReorderFavoriteFolders,
+                onMoveFavoriteToFolder = onMoveFavoriteToFolder,
+                onCreateFolderAndMoveFavorite = onCreateFolderAndMoveFavorite,
+            )
+        } else {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier.fillMaxSize().testTag("settings_page"),
+            ) {
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .windowInsetsPadding(
+                                WindowInsets.statusBars.union(WindowInsets.navigationBars)
+                            )
+                ) {
+                    Row(
+                        modifier =
+                            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier.testTag("settings_back_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = stringResource(R.string.settings_back),
+                                tint = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        Text(
+                            text = stringResource(R.string.settings_title),
+                            style =
+                                MaterialTheme.typography.titleLarge.copy(
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+
+                    Column(
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(
+                                    start = 20.dp,
+                                    end = 20.dp,
+                                    top = 8.dp,
+                                    bottom = 32.dp,
+                                ),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        SettingsSectionTitle(stringResource(R.string.settings_section_favorites))
+                        FavoritesSummaryCard(
+                            favoriteCount = favorites.size,
+                            folderCount = favoriteFolders.size,
+                            onClick = { showFavoritesManager = true },
+                        )
+
+                        SettingsSectionTitle(stringResource(R.string.settings_section_blocking))
+                        SettingsCard {
+                            SettingsToggleRow(
+                                icon = Icons.Rounded.Block,
+                                title = stringResource(R.string.settings_block_ads),
+                                description = stringResource(R.string.settings_block_ads_desc),
+                                checked = state.adBlockEnabled,
+                                onCheckedChange = onAdBlockEnabledChange,
+                                testTag = "settings_adblock_toggle",
+                            )
+                            SettingsDivider()
+                            SettingsToggleRow(
+                                icon = Icons.Rounded.Cookie,
+                                title = stringResource(R.string.settings_cookie_auto_accept),
+                                description =
+                                    stringResource(R.string.settings_cookie_auto_accept_desc),
+                                checked = state.cookieAutoAccept,
+                                onCheckedChange = onCookieAutoAcceptChange,
+                                testTag = "settings_cookie_toggle",
+                            )
+                        }
+
+                        SettingsSectionTitle(stringResource(R.string.settings_section_filter_lists))
+                        FilterListsCard(
+                            state = state,
+                            onAutoUpdateChange = onAutoUpdateChange,
+                            onUpdateIntervalChange = onUpdateIntervalChange,
+                            onUpdateNow = onUpdateNow,
+                            onFilterListEnabledChange = onFilterListEnabledChange,
+                        )
+
+                        SettingsSectionTitle(stringResource(R.string.settings_section_storage))
+                        StorageSettingsCard(
+                            cacheSizeBytes = cacheSizeBytes,
+                            onClearCache = onClearCache,
+                        )
+
+                        Text(
+                            text = stringResource(R.string.settings_sources_note),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_webview_note),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 4.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FavoritesSummaryCard(
+    favoriteCount: Int,
+    folderCount: Int,
+    onClick: () -> Unit,
+) {
+    val summary =
+        when {
+            favoriteCount == 0 && folderCount == 0 ->
+                stringResource(R.string.settings_manage_favorites_empty)
+            folderCount > 0 ->
+                stringResource(
+                    R.string.settings_manage_favorites_summary_with_folders,
+                    favoriteCount,
+                    folderCount,
+                )
+            else -> stringResource(R.string.settings_manage_favorites_summary, favoriteCount)
+        }
+
+    SettingsCard {
+        Row(
             modifier =
                 Modifier
-                    .fillMaxSize()
-                    .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.navigationBars))
+                    .fillMaxWidth()
+                    .clickable(onClick = onClick)
+                    .testTag("settings_manage_favorites_row")
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(
-                    onClick = onBack,
-                    modifier = Modifier.testTag("settings_back_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = stringResource(R.string.settings_back),
-                        tint = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
+            Box(modifier = Modifier.size(32.dp), contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Rounded.Bookmarks,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = stringResource(R.string.settings_title),
-                    style =
-                        MaterialTheme.typography.titleLarge.copy(
-                            fontWeight = FontWeight.SemiBold
-                        ),
+                    text = stringResource(R.string.settings_manage_favorites),
+                    style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
-            }
-
-            Column(
-                modifier =
-                    Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 32.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                SettingsSectionTitle(stringResource(R.string.settings_section_blocking))
-                SettingsCard {
-                    SettingsToggleRow(
-                        icon = Icons.Rounded.Block,
-                        title = stringResource(R.string.settings_block_ads),
-                        description = stringResource(R.string.settings_block_ads_desc),
-                        checked = state.adBlockEnabled,
-                        onCheckedChange = onAdBlockEnabledChange,
-                        testTag = "settings_adblock_toggle",
-                    )
-                    SettingsDivider()
-                    SettingsToggleRow(
-                        icon = Icons.Rounded.Cookie,
-                        title = stringResource(R.string.settings_cookie_auto_accept),
-                        description = stringResource(R.string.settings_cookie_auto_accept_desc),
-                        checked = state.cookieAutoAccept,
-                        onCheckedChange = onCookieAutoAcceptChange,
-                        testTag = "settings_cookie_toggle",
-                    )
-                }
-
-                SettingsSectionTitle(stringResource(R.string.settings_section_filter_lists))
-                FilterListsCard(
-                    state = state,
-                    onAutoUpdateChange = onAutoUpdateChange,
-                    onUpdateIntervalChange = onUpdateIntervalChange,
-                    onUpdateNow = onUpdateNow,
-                    onFilterListEnabledChange = onFilterListEnabledChange,
-                )
-
-                SettingsSectionTitle(stringResource(R.string.settings_section_storage))
-                StorageSettingsCard(
-                    cacheSizeBytes = cacheSizeBytes,
-                    onClearCache = onClearCache,
-                )
-
                 Text(
-                    text = stringResource(R.string.settings_sources_note),
+                    text = summary,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-                )
-                Text(
-                    text = stringResource(R.string.settings_webview_note),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 4.dp),
                 )
             }
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(22.dp),
+            )
         }
     }
 }

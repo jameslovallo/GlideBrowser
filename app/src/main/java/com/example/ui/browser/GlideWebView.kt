@@ -189,12 +189,20 @@ class GlideWebView(context: Context) : WebView(context) {
     var onPullRefreshTriggered: (() -> Unit)? = null
     var onPlayingVideoLongPressed: ((rawJson: String?, userAgent: String?) -> Unit)? = null
 
+    private enum class PullCheckState {
+        BLOCKED,
+        CHECKING,
+        ALLOWED,
+    }
+
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private val longPressTimeoutMs = ViewConfiguration.getLongPressTimeout().toLong()
     private val refreshThresholdPx = 110f * resources.displayMetrics.density
     private var startX = 0f
     private var startY = 0f
     private var isPulling = false
+    private var pullCheckState = PullCheckState.BLOCKED
+    private var touchGeneration = 0L
     private var currentPullProgress = 0f
     private var lastReportedScrollY = 0
     private var pendingVideoLongPress = false
@@ -222,6 +230,8 @@ class GlideWebView(context: Context) : WebView(context) {
 
     override fun onDetachedFromWindow() {
         pendingVideoLongPress = false
+        touchGeneration++
+        pullCheckState = PullCheckState.BLOCKED
         removeCallbacks(videoLongPressRunnable)
         super.onDetachedFromWindow()
     }
@@ -243,6 +253,25 @@ class GlideWebView(context: Context) : WebView(context) {
                 startY = event.y
                 isPulling = false
                 currentPullProgress = 0f
+                val gen = ++touchGeneration
+                if (scrollY == 0 && width > 0 && height > 0) {
+                    pullCheckState = PullCheckState.CHECKING
+                    val normX = (event.x / width.toFloat()).toDouble().coerceIn(0.0, 1.0)
+                    val normY = (event.y / height.toFloat()).toDouble().coerceIn(0.0, 1.0)
+                    evaluateJavascript(WebPageScripts.canPullToRefreshAtJs(normX, normY)) { raw ->
+                        if (gen != touchGeneration || pullCheckState != PullCheckState.CHECKING) {
+                            return@evaluateJavascript
+                        }
+                        pullCheckState =
+                            if (raw == "\"true\"" || raw == "true") {
+                                PullCheckState.ALLOWED
+                            } else {
+                                PullCheckState.BLOCKED
+                            }
+                    }
+                } else {
+                    pullCheckState = PullCheckState.BLOCKED
+                }
                 pendingVideoLongPress = true
                 removeCallbacks(videoLongPressRunnable)
                 postDelayed(videoLongPressRunnable, (longPressTimeoutMs - 100L).coerceAtLeast(180L))
@@ -250,6 +279,7 @@ class GlideWebView(context: Context) : WebView(context) {
 
             MotionEvent.ACTION_POINTER_DOWN -> {
                 pendingVideoLongPress = false
+                pullCheckState = PullCheckState.BLOCKED
                 removeCallbacks(videoLongPressRunnable)
             }
 
@@ -260,9 +290,27 @@ class GlideWebView(context: Context) : WebView(context) {
                     pendingVideoLongPress = false
                     removeCallbacks(videoLongPressRunnable)
                 }
-                if (!isPulling && scrollY == 0 && dy > touchSlop && dy > abs(dx) * 1.4f) {
+                if (
+                    !isPulling &&
+                        pullCheckState == PullCheckState.CHECKING &&
+                        (abs(dx) > touchSlop * 2.5f || abs(dy) > touchSlop * 2.5f)
+                ) {
+                    // Don't hijack an already active scroll if JS evaluation arrives late.
+                    pullCheckState = PullCheckState.BLOCKED
+                }
+                if (
+                    !isPulling &&
+                        pullCheckState == PullCheckState.ALLOWED &&
+                        scrollY == 0 &&
+                        dy > touchSlop &&
+                        dy > abs(dx) * 1.4f
+                ) {
                     isPulling = true
                     parent?.requestDisallowInterceptTouchEvent(true)
+                    val cancelEvent =
+                        MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
+                    super.onTouchEvent(cancelEvent)
+                    cancelEvent.recycle()
                 }
                 if (isPulling) {
                     if (dy <= 0f) {
@@ -280,6 +328,8 @@ class GlideWebView(context: Context) : WebView(context) {
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 pendingVideoLongPress = false
+                touchGeneration++
+                pullCheckState = PullCheckState.BLOCKED
                 removeCallbacks(videoLongPressRunnable)
                 if (isPulling) {
                     val shouldRefresh =

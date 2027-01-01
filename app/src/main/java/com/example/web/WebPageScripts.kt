@@ -549,4 +549,139 @@ object WebPageScripts {
             })();
         """
     }
+
+    /**
+     * Checks whether a downward pull gesture starting at normalized viewport coordinates (0..1)
+     * should be allowed to trigger pull-to-refresh. Returns 'false' when the touch starts inside
+     * an editable text container (textarea, input, contenteditable, textbox), a cross-origin
+     * iframe, or a scrollable nested container (or any container already scrolled down).
+     */
+    fun canPullToRefreshAtJs(normX: Double, normY: Double): String {
+        val safeX = normX.coerceIn(0.0, 1.0)
+        val safeY = normY.coerceIn(0.0, 1.0)
+        return """
+            (function() {
+              var docEl = document.documentElement;
+              var body = document.body;
+              var se = document.scrollingElement || docEl;
+              if (
+                (window.scrollY || 0) > 1 ||
+                (se && se.scrollTop > 1) ||
+                (body && body.scrollTop > 1)
+              ) {
+                return 'false';
+              }
+              var vw = (window.visualViewport && window.visualViewport.width) || window.innerWidth || 0;
+              var vh = (window.visualViewport && window.visualViewport.height) || window.innerHeight || 0;
+              if (vw <= 0 || vh <= 0) return 'true';
+              var curX = $safeX * vw;
+              var curY = $safeY * vh;
+
+              function isTextControl(el) {
+                if (!el || el.nodeType !== 1) return false;
+                var tag = (el.tagName || '').toUpperCase();
+                if (tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SELECT') return true;
+                if (el.isContentEditable) return true;
+                var role = (el.getAttribute && (el.getAttribute('role') || '').toLowerCase()) || '';
+                return (
+                  role === 'textbox' ||
+                  role === 'combobox' ||
+                  role === 'listbox' ||
+                  role === 'searchbox'
+                );
+              }
+
+              function shouldBlockForElement(el, cs) {
+                if (isTextControl(el)) return true;
+                if (!cs) return false;
+                var ovY = cs.overflowY;
+                var isScrollableStyle = ovY === 'auto' || ovY === 'scroll' || ovY === 'overlay';
+                if (!isScrollableStyle) return false;
+                if (el.scrollHeight <= el.clientHeight + 1) return false;
+                if (el.scrollTop > 0) return true;
+                var role = (el.getAttribute && (el.getAttribute('role') || '').toLowerCase()) || '';
+                if (role === 'dialog' || role === 'alertdialog') return true;
+                var rect = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+                if (rect && (rect.height < vh * 0.85 || rect.width < vw * 0.85)) return true;
+                if (cs.overscrollBehaviorY === 'contain' || cs.overscrollBehaviorY === 'none') {
+                  return true;
+                }
+                return false;
+              }
+
+              var doc = document;
+              var el = null;
+              var docChain = [];
+              for (var depth = 0; depth < 8; depth++) {
+                var hit = doc.elementFromPoint ? doc.elementFromPoint(curX, curY) : null;
+                if (!hit) break;
+                el = hit;
+                for (var sDepth = 0; sDepth < 16; sDepth++) {
+                  if (!el || !el.shadowRoot || !el.shadowRoot.elementFromPoint) break;
+                  var inner = el.shadowRoot.elementFromPoint(curX, curY);
+                  if (!inner || inner === el) break;
+                  el = inner;
+                }
+                if (el && (el.tagName || '').toUpperCase() === 'IFRAME') {
+                  try {
+                    var subDoc = el.contentDocument;
+                    if (!subDoc) return 'false';
+                    var ir = el.getBoundingClientRect();
+                    curX -= ir.left;
+                    curY -= ir.top;
+                    docChain.push(el);
+                    doc = subDoc;
+                    continue;
+                  } catch (_) {
+                    return 'false';
+                  }
+                }
+                break;
+              }
+
+              var cur = el;
+              var steps = 0;
+              while (cur && steps < 48) {
+                if (cur.nodeType === 1) {
+                  var ownerDoc = cur.ownerDocument || document;
+                  var win = ownerDoc.defaultView || window;
+                  var isRoot = cur === ownerDoc.documentElement || cur === ownerDoc.body;
+                  if (isRoot) {
+                    var ownerSe = ownerDoc.scrollingElement || ownerDoc.documentElement;
+                    if (
+                      (win.scrollY || 0) > 1 ||
+                      (ownerSe && ownerSe.scrollTop > 1) ||
+                      (ownerDoc.body && ownerDoc.body.scrollTop > 1)
+                    ) {
+                      return 'false';
+                    }
+                    if (docChain.length > 0) {
+                      cur = docChain.pop();
+                      steps++;
+                      continue;
+                    }
+                    break;
+                  }
+                  var cs = win.getComputedStyle ? win.getComputedStyle(cur) : null;
+                  if (shouldBlockForElement(cur, cs)) return 'false';
+                  if (cur.parentElement) {
+                    cur = cur.parentElement;
+                  } else if (cur.parentNode && cur.parentNode.host) {
+                    cur = cur.parentNode.host;
+                  } else if (docChain.length > 0) {
+                    cur = docChain.pop();
+                  } else {
+                    break;
+                  }
+                } else if (cur.host) {
+                  cur = cur.host;
+                } else {
+                  break;
+                }
+                steps++;
+              }
+              return 'true';
+            })();
+        """
+    }
 }

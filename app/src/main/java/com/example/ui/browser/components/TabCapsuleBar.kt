@@ -47,11 +47,13 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
@@ -104,6 +106,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import com.example.R
 import com.example.data.FavoriteEntity
+import com.example.data.FavoriteFolderEntity
 import com.example.ui.browser.BrowserTab
 import com.example.ui.theme.GlideMotion
 import com.example.web.UrlUtils
@@ -133,6 +136,7 @@ fun FloatingTabCapsuleDock(
     activeTabId: String,
     pagerProgress: Float,
     favorites: List<FavoriteEntity>,
+    favoriteFolders: List<FavoriteFolderEntity>,
     favoriteIcons: Map<String, Bitmap>,
     isVisible: Boolean,
     showCapsule: Boolean,
@@ -183,10 +187,17 @@ fun FloatingTabCapsuleDock(
         )
     }
     var favoriteToRename by remember { mutableStateOf<FavoriteEntity?>(null) }
+    var activeFolderId by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(isUrlSheetOpen) {
         if (!isUrlSheetOpen) {
             keyboardController?.hide()
             favoriteToRename = null
+            activeFolderId = null
+        }
+    }
+    LaunchedEffect(favoriteFolders, activeFolderId) {
+        if (activeFolderId != null && favoriteFolders.none { it.id == activeFolderId }) {
+            activeFolderId = null
         }
     }
 
@@ -215,8 +226,29 @@ fun FloatingTabCapsuleDock(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         // Floating favorites strip transitions in sync with the URL bar and Close button.
+        val validFolderIds =
+            remember(favoriteFolders) { favoriteFolders.mapTo(hashSetOf()) { it.id } }
+        val activeFolder =
+            remember(favoriteFolders, activeFolderId) {
+                favoriteFolders.firstOrNull { it.id == activeFolderId }
+            }
+        val stripScrollState = rememberScrollState()
+        LaunchedEffect(activeFolder?.id) {
+            stripScrollState.scrollTo(0)
+        }
+        val visibleFavorites =
+            remember(favorites, activeFolder, validFolderIds) {
+                if (activeFolder == null) {
+                    favorites.filter { it.folderId == null || it.folderId !in validFolderIds }
+                } else {
+                    favorites.filter { it.folderId == activeFolder.id }
+                }
+            }
+        val showFavoritesStrip =
+            isUrlSheetOpen && (favorites.isNotEmpty() || favoriteFolders.isNotEmpty())
+
         AnimatedVisibility(
-            visible = isUrlSheetOpen && favorites.isNotEmpty(),
+            visible = showFavoritesStrip,
             enter =
                 fadeIn(GlideMotion.spatialFastSpring()) +
                     slideInVertically(GlideMotion.spatialFastSpring()) { it / 2 },
@@ -224,22 +256,46 @@ fun FloatingTabCapsuleDock(
                 fadeOut(GlideMotion.spatialFastSpring()) +
                     slideOutVertically(GlideMotion.spatialFastSpring()) { it / 2 },
         ) {
-            Row(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = GlideChromeMetrics.HorizontalMargin),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                favorites.take(12).forEach { fav ->
-                    FavoriteChip(
-                        favorite = fav,
-                        iconBitmap = favoriteIcons[fav.url],
-                        onClick = { onOpenFavorite(fav) },
-                        onRename = { favoriteToRename = fav },
-                        onRemove = { onRemoveFavorite(fav.url) },
-                    )
+            AnimatedContent(
+                targetState = activeFolder,
+                transitionSpec = {
+                    fadeIn(GlideMotion.effectsSpring())
+                        .togetherWith(fadeOut(GlideMotion.effectsSpring()))
+                },
+                label = "favoritesFolderStrip",
+            ) { currentFolder ->
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(stripScrollState)
+                            .padding(horizontal = GlideChromeMetrics.HorizontalMargin),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (currentFolder != null) {
+                        FolderBackChip(
+                            folderName = currentFolder.name,
+                            onClick = { activeFolderId = null },
+                        )
+                    } else {
+                        favoriteFolders.forEach { folder ->
+                            val count = favorites.count { it.folderId == folder.id }
+                            FolderChip(
+                                folder = folder,
+                                itemCount = count,
+                                onClick = { activeFolderId = folder.id },
+                            )
+                        }
+                    }
+                    visibleFavorites.forEach { fav ->
+                        FavoriteChip(
+                            favorite = fav,
+                            iconBitmap = favoriteIcons[fav.url],
+                            onClick = { onOpenFavorite(fav) },
+                            onRename = { favoriteToRename = fav },
+                            onRemove = { onRemoveFavorite(fav.url) },
+                        )
+                    }
                 }
             }
         }
@@ -537,7 +593,95 @@ private fun FavoriteChip(
 }
 
 @Composable
-private fun RenameFavoriteDialog(
+private fun FolderChip(
+    folder: FavoriteFolderEntity,
+    itemCount: Int,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        tonalElevation = 2.dp,
+        shadowElevation = 4.dp,
+        modifier = Modifier.height(48.dp).testTag("favorite_folder_chip_${folder.id}"),
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 8.dp, end = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.65f),
+                modifier = Modifier.size(32.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Folder,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+            Text(
+                text = folder.name,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 120.dp),
+            )
+            if (itemCount > 0) {
+                Text(
+                    text = itemCount.toString(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.72f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FolderBackChip(
+    folderName: String,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.primaryContainer,
+        tonalElevation = 2.dp,
+        shadowElevation = 4.dp,
+        modifier = Modifier.height(48.dp).testTag("favorite_folder_back_chip"),
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 10.dp, end = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                contentDescription = stringResource(R.string.favorites_back_to_root),
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = folderName,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 120.dp),
+            )
+        }
+    }
+}
+
+@Composable
+internal fun RenameFavoriteDialog(
     favorite: FavoriteEntity,
     onDismiss: () -> Unit,
     onSave: (String) -> Unit,

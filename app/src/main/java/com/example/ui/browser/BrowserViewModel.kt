@@ -147,6 +147,12 @@ class BrowserViewModel(
             }
         }
 
+        viewModelScope.launch {
+            favoritesRepository.favoriteFolders.collect { folders ->
+                _uiState.update { state -> state.copy(favoriteFolders = folders) }
+            }
+        }
+
         refreshCacheSize()
     }
 
@@ -354,7 +360,6 @@ class BrowserViewModel(
         val tab = _uiState.value.tabs.firstOrNull { it.id == tabId } ?: return
         val origin = UrlUtils.extractOrigin(tab.url) ?: return
         enqueueCommand(WebCommand.ClearSiteData(tabId, origin))
-        _uiState.update { it.copy(statusMessage = "SITE_DATA_CLEARED") }
     }
 
     fun toggleUrlSheet() {
@@ -621,6 +626,66 @@ class BrowserViewModel(
     fun removeFavorite(url: String) {
         viewModelScope.launch {
             favoritesRepository.removeFavorite(url)
+        }
+    }
+
+    fun reorderFavorites(orderedIds: List<Long>) {
+        if (orderedIds.isEmpty()) return
+        val orderMap = orderedIds.withIndex().associate { (idx, id) -> id to idx }
+        _uiState.update { state ->
+            val updated =
+                state.favorites
+                    .map { fav -> orderMap[fav.id]?.let { fav.copy(position = it) } ?: fav }
+                    .sortedWith(compareBy({ it.position }, { -it.createdAt }))
+            state.copy(favorites = updated)
+        }
+        viewModelScope.launch {
+            favoritesRepository.reorderFavorites(orderedIds)
+        }
+    }
+
+    fun createFavoriteFolder(name: String) {
+        viewModelScope.launch {
+            favoritesRepository.createFolder(name)
+        }
+    }
+
+    fun renameFavoriteFolder(folderId: String, newName: String) {
+        viewModelScope.launch {
+            favoritesRepository.renameFolder(folderId, newName)
+        }
+    }
+
+    fun deleteFavoriteFolder(folderId: String) {
+        viewModelScope.launch {
+            favoritesRepository.deleteFolder(folderId)
+        }
+    }
+
+    fun reorderFavoriteFolders(orderedIds: List<String>) {
+        if (orderedIds.isEmpty()) return
+        val orderMap = orderedIds.withIndex().associate { (idx, id) -> id to idx }
+        _uiState.update { state ->
+            val updated =
+                state.favoriteFolders
+                    .map { folder -> orderMap[folder.id]?.let { folder.copy(position = it) } ?: folder }
+                    .sortedWith(compareBy({ it.position }, { it.createdAt }))
+            state.copy(favoriteFolders = updated)
+        }
+        viewModelScope.launch {
+            favoritesRepository.reorderFolders(orderedIds)
+        }
+    }
+
+    fun moveFavoriteToFolder(favoriteId: Long, folderId: String?) {
+        viewModelScope.launch {
+            favoritesRepository.moveFavoriteToFolder(favoriteId, folderId)
+        }
+    }
+
+    fun createFolderAndMoveFavorite(folderName: String, favoriteId: Long) {
+        viewModelScope.launch {
+            favoritesRepository.createFolderAndMoveFavorite(folderName, favoriteId)
         }
     }
 

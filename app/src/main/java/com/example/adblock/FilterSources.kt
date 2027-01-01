@@ -7,8 +7,8 @@ enum class FilterGroup {
 
 /**
  * Official filter lists used by Glide. The uBlock Origin lists and EasyList Cookie come from the
- * official uBlock Origin assets repository (github.com/uBlockOrigin/uAssets). EasyList,
- * EasyPrivacy and Peter Lowe's list are the third-party lists uBlock Origin enables by default.
+ * official uBlock Origin assets repository (github.com/uBlockOrigin/uAssets). EasyList and
+ * Peter Lowe's list are the third-party lists uBlock Origin enables by default.
  */
 data class FilterListSource(
     val id: String,
@@ -53,12 +53,6 @@ val DEFAULT_FILTER_SOURCES: List<FilterListSource> =
             id = "easylist",
             title = "EasyList",
             url = "https://easylist.to/easylist/easylist.txt",
-            group = FilterGroup.AD,
-        ),
-        FilterListSource(
-            id = "easyprivacy",
-            title = "EasyPrivacy",
-            url = "https://easylist.to/easylist/easyprivacy.txt",
             group = FilterGroup.AD,
         ),
         FilterListSource(

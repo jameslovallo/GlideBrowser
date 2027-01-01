@@ -14,4 +14,6 @@ data class FavoriteEntity(
     val title: String,
     val iconUrl: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
+    val folderId: String? = null,
+    val position: Int = 0,
 )

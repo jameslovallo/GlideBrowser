@@ -162,14 +162,12 @@ fun BrowserScreen(
     val blockedSchemeText = stringResource(R.string.error_blocked_scheme)
     val castUnavailableText = stringResource(R.string.cast_unavailable)
     val shareChooserTitle = stringResource(R.string.share_chooser_title)
-    val siteDataClearedText = stringResource(R.string.site_settings_site_data_cleared)
 
     LaunchedEffect(uiState.statusMessage) {
         val message =
             when (uiState.statusMessage) {
                 "BLOCKED_SCHEME" -> blockedSchemeText
                 "CAST_UNAVAILABLE" -> castUnavailableText
-                "SITE_DATA_CLEARED" -> siteDataClearedText
                 else -> null
             }
         if (message != null) {
@@ -358,6 +356,7 @@ fun BrowserScreen(
                     activeTabId = uiState.activeTabId.orEmpty(),
                     pagerProgress = pagerProgress,
                     favorites = uiState.favorites,
+                    favoriteFolders = uiState.favoriteFolders,
                     favoriteIcons = uiState.favoriteIcons,
                     isVisible =
                         uiState.isBottomChromeVisible ||
@@ -425,6 +424,9 @@ fun BrowserScreen(
                 ) {
                     SettingsPage(
                         state = uiState.adBlock,
+                        favorites = uiState.favorites,
+                        favoriteFolders = uiState.favoriteFolders,
+                        favoriteIcons = uiState.favoriteIcons,
                         onBack = viewModel::dismissSheet,
                         onAdBlockEnabledChange = viewModel::setAdBlockEnabled,
                         onCookieAutoAcceptChange = viewModel::setCookieAutoAccept,
@@ -434,6 +436,15 @@ fun BrowserScreen(
                         onFilterListEnabledChange = viewModel::setFilterListEnabled,
                         cacheSizeBytes = uiState.cacheSizeBytes,
                         onClearCache = viewModel::clearAppCache,
+                        onRenameFavorite = viewModel::renameFavorite,
+                        onRemoveFavorite = viewModel::removeFavorite,
+                        onReorderFavorites = viewModel::reorderFavorites,
+                        onCreateFavoriteFolder = viewModel::createFavoriteFolder,
+                        onRenameFavoriteFolder = viewModel::renameFavoriteFolder,
+                        onDeleteFavoriteFolder = viewModel::deleteFavoriteFolder,
+                        onReorderFavoriteFolders = viewModel::reorderFavoriteFolders,
+                        onMoveFavoriteToFolder = viewModel::moveFavoriteToFolder,
+                        onCreateFolderAndMoveFavorite = viewModel::createFolderAndMoveFavorite,
                     )
                 }
 
