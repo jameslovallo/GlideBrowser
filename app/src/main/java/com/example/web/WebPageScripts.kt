@@ -356,19 +356,29 @@ object WebPageScripts {
 
     /**
      * Hit-tests for an actively playing <video> under normalized viewport coordinates (0..1).
-     * Scans all <video> bounding boxes, including same-origin iframes, so transparent player
-     * overlays (YouTube, Vimeo, etc.) do not block detection. Pauses the matched in-page video
-     * so audio does not double, and reports direct stream URLs plus recently loaded media
-     * resources so the app can play the stream natively. If the press lands on a cross-origin
-     * iframe (whose document cannot be inspected), returns an iframePress marker instead.
+     * A video only matches when its own bounding box contains the press point and the topmost
+     * element at that point belongs to the same player (the video, an overlay inside the video,
+     * or a shared player container). This rejects unrelated overlays and stacked videos. Same-
+     * origin iframes are searched only when the press lands inside the frame at that point.
+     * Pauses the matched in-page video so audio does not double, and reports direct stream URLs
+     * plus recently loaded media resources so the app can play the stream natively. If the press
+     * lands on a cross-origin iframe (whose document cannot be inspected), returns an
+     * iframePress marker instead.
      */
     fun hitTestPlayingVideoJs(normX: Double, normY: Double): String {
         val safeX = normX.coerceIn(0.0, 1.0)
         val safeY = normY.coerceIn(0.0, 1.0)
         return """
             (function() {
-              var x = $safeX * (window.innerWidth || 0);
-              var y = $safeY * (window.innerHeight || 0);
+              var vv = window.visualViewport;
+              var viewLeft = (vv && vv.offsetLeft) || 0;
+              var viewTop = (vv && vv.offsetTop) || 0;
+              var viewWidth = (vv && vv.width) || window.innerWidth || 0;
+              var viewHeight = (vv && vv.height) || window.innerHeight || 0;
+              // Convert the normalized press point to layout-viewport coordinates used by
+              // getBoundingClientRect and elementFromPoint.
+              var x = viewLeft + $safeX * viewWidth;
+              var y = viewTop + $safeY * viewHeight;
 
               function isHttp(u) {
                 return typeof u === 'string' && /^https?:/i.test(u);
@@ -405,41 +415,123 @@ object WebPageScripts {
                 } catch (_) {}
               }
 
-              function findVideoInDocument(doc, offsetX, offsetY) {
+              function parentOf(el) {
+                if (!el) return null;
+                return el.parentElement || (el.parentNode && el.parentNode.host) || null;
+              }
+
+              function topElementAt(doc, px, py) {
+                var el = null;
+                try {
+                  el = doc.elementFromPoint ? doc.elementFromPoint(px, py) : null;
+                } catch (_) { el = null; }
+                var guard = 0;
+                while (el && el.shadowRoot && guard < 8) {
+                  var inner = null;
+                  try {
+                    inner = el.shadowRoot.elementFromPoint
+                      ? el.shadowRoot.elementFromPoint(px, py)
+                      : null;
+                  } catch (_) { inner = null; }
+                  if (!inner || inner === el) break;
+                  el = inner;
+                  guard++;
+                }
+                return el;
+              }
+
+              function frameUnderPoint(doc, px, py) {
+                var stack = [];
+                try {
+                  stack = doc.elementsFromPoint ? doc.elementsFromPoint(px, py) : [];
+                } catch (_) { stack = []; }
+                for (var i = 0; i < stack.length; i++) {
+                  var node = stack[i];
+                  var depth = 0;
+                  while (node && node !== doc.body && node !== doc.documentElement && depth < 20) {
+                    var tag = (node.tagName || '').toUpperCase();
+                    if (tag === 'IFRAME' || tag === 'FRAME') {
+                      var r = node.getBoundingClientRect();
+                      if (px >= r.left && px <= r.right && py >= r.top && py <= r.bottom) {
+                        return node;
+                      }
+                      break;
+                    }
+                    node = parentOf(node);
+                    depth++;
+                  }
+                }
+                var cur = topElementAt(doc, px, py);
+                var steps = 0;
+                while (cur && cur !== doc.body && cur !== doc.documentElement && steps < 20) {
+                  var ctag = (cur.tagName || '').toUpperCase();
+                  if (ctag === 'IFRAME' || ctag === 'FRAME') return cur;
+                  cur = parentOf(cur);
+                  steps++;
+                }
+                return null;
+              }
+
+              function findVideoInDocument(doc, px, py) {
+                var candidates = [];
                 try {
                   var videos = doc.querySelectorAll('video');
                   for (var i = 0; i < videos.length; i++) {
                     var v = videos[i];
-                    if (!v || v.paused || v.ended || v.readyState < 2) continue;
+                    if (!v) continue;
+                    try {
+                      if (v.paused || v.ended || v.readyState < 2) continue;
+                    } catch (_) { continue; }
                     var r = v.getBoundingClientRect();
                     if (r.width < 60 || r.height < 40) continue;
-                    var left = offsetX + r.left, top = offsetY + r.top;
-                    var right = offsetX + r.right, bottom = offsetY + r.bottom;
-                    if (x >= left - 8 && x <= right + 8 && y >= top - 8 && y <= bottom + 8) {
-                      return v;
+                    // The video element itself must contain the press point.
+                    if (px >= r.left && px <= r.right && py >= r.top && py <= r.bottom) {
+                      candidates.push(v);
                     }
                   }
                 } catch (_) {}
-                try {
-                  var frames = doc.querySelectorAll('iframe, frame');
-                  for (var j = 0; j < frames.length; j++) {
-                    var frameEl = frames[j];
-                    var fr = frameEl.getBoundingClientRect();
-                    var fleft = offsetX + fr.left, ftop = offsetY + fr.top;
-                    var fright = offsetX + fr.right, fbottom = offsetY + fr.bottom;
-                    if (x < fleft || x > fright || y < ftop || y > fbottom) continue;
-                    var subDoc = null;
-                    try { subDoc = frameEl.contentDocument; } catch (_) { subDoc = null; }
-                    if (!subDoc) continue;
-                    var found = findVideoInDocument(
-                      subDoc,
-                      fleft + (frameEl.clientLeft || 0),
-                      ftop + (frameEl.clientTop || 0)
-                    );
-                    if (found) return found;
+
+                if (candidates.length > 0) {
+                  var top = topElementAt(doc, px, py);
+                  if (!top) return { video: candidates[0], crossOrigin: false };
+                  // A press on the video or on an overlay inside the video counts.
+                  for (var c = 0; c < candidates.length; c++) {
+                    var cand = candidates[c];
+                    if (top === cand) return { video: cand, crossOrigin: false };
+                    try {
+                      if (cand.contains(top)) return { video: cand, crossOrigin: false };
+                    } catch (_) {}
                   }
-                } catch (_) {}
-                return null;
+                  // Otherwise the topmost element must share a player container with a
+                  // candidate. Do not climb past body/html, or every element would match.
+                  var cur = top;
+                  var steps = 0;
+                  while (cur && cur !== doc.body && cur !== doc.documentElement && steps < 40) {
+                    for (var k = 0; k < candidates.length; k++) {
+                      try {
+                        if (cur.contains(candidates[k])) {
+                          return { video: candidates[k], crossOrigin: false };
+                        }
+                      } catch (_) {}
+                    }
+                    cur = parentOf(cur);
+                    steps++;
+                  }
+                  // An unrelated element covers every candidate at the press point.
+                  return { video: null, crossOrigin: false };
+                }
+
+                // No inspectable playing video under the point. Descend only into the frame
+                // that is actually under the press point.
+                var frameEl = frameUnderPoint(doc, px, py);
+                if (!frameEl) return { video: null, crossOrigin: false };
+                var subDoc = null;
+                try { subDoc = frameEl.contentDocument; } catch (_) { subDoc = null; }
+                if (!subDoc) return { video: null, crossOrigin: true };
+                var fr = frameEl.getBoundingClientRect();
+                var frameX = px - fr.left - (frameEl.clientLeft || 0);
+                var frameY = py - fr.top - (frameEl.clientTop || 0);
+                return findVideoInDocument(subDoc, frameX, frameY);
               }
 
               function directUrlOf(v) {
@@ -458,7 +550,8 @@ object WebPageScripts {
                 return '';
               }
 
-              var match = findVideoInDocument(document, 0, 0);
+              var found = findVideoInDocument(document, x, y);
+              var match = found.video;
               if (match) {
                 var currentTime = isFinite(match.currentTime) ? match.currentTime : 0;
                 var vw = match.videoWidth || 16;
@@ -472,7 +565,7 @@ object WebPageScripts {
                   if (ytPlayer && ytPlayer.querySelector('.ytp-live')) isLive = true;
                 } catch (_) {}
                 var resources = [];
-                collectResourcesDeep(document, resources);
+                collectResourcesDeep(match.ownerDocument || document, resources);
                 try { match.pause(); } catch (_) {}
                 return JSON.stringify({
                   currentTime: currentTime,
@@ -486,28 +579,21 @@ object WebPageScripts {
                 });
               }
 
-              // No inspectable playing video. If the press is over an iframe (for example a
-              // cross-origin embed), tell the app so it can use a stream that iframe requested.
-              var hit = document.elementFromPoint ? document.elementFromPoint(x, y) : null;
-              var cur = hit;
-              var depth = 0;
-              while (cur && depth < 10) {
-                var tag = (cur.tagName || '').toUpperCase();
-                if (tag === 'IFRAME' || tag === 'FRAME') {
-                  return JSON.stringify({
-                    iframePress: true,
-                    currentTime: 0,
-                    width: 16,
-                    height: 9,
-                    pageUrl: location.href || '',
-                    title: document.title || '',
-                    isLive: false,
-                    streamUrl: '',
-                    resourceUrls: []
-                  });
-                }
-                cur = cur.parentElement;
-                depth++;
+              // No inspectable video under the point. If the press is over a cross-origin
+              // iframe (for example an embed), tell the app so it can use a stream that frame
+              // requested.
+              if (found.crossOrigin) {
+                return JSON.stringify({
+                  iframePress: true,
+                  currentTime: 0,
+                  width: 16,
+                  height: 9,
+                  pageUrl: location.href || '',
+                  title: document.title || '',
+                  isLive: false,
+                  streamUrl: '',
+                  resourceUrls: []
+                });
               }
               return 'null';
             })();
