@@ -1,7 +1,6 @@
 package com.example
 
 import android.app.PictureInPictureParams
-import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -9,7 +8,6 @@ import android.graphics.Color
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
 import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -91,7 +89,6 @@ class MainActivity : ComponentActivity() {
                             updatePipParams(viewModel.uiState.value.dockedVideo)
                         }
                     },
-                    onCastVideo = ::openSystemCastPicker,
                 )
             }
         }
@@ -153,14 +150,6 @@ class MainActivity : ComponentActivity() {
             builder.setAutoEnterEnabled(video != null)
         }
         return builder.build()
-    }
-
-    private fun openSystemCastPicker() {
-        try {
-            startActivity(Intent(Settings.ACTION_CAST_SETTINGS))
-        } catch (_: ActivityNotFoundException) {
-            viewModel.showCastUnavailableMessage()
-        }
     }
 
     private fun handleIncomingIntent(intent: Intent?) {

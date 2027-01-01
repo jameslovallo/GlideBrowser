@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -42,6 +43,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
@@ -67,6 +69,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.ui.browser.components.BrowserBottomSheetOverlay
@@ -84,7 +88,6 @@ fun BrowserScreen(
     viewModel: BrowserViewModel,
     isInPictureInPicture: Boolean = false,
     onVideoBoundsChanged: (Rect) -> Unit = {},
-    onCastVideo: () -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val commands by viewModel.commands.collectAsStateWithLifecycle()
@@ -101,6 +104,11 @@ fun BrowserScreen(
     val dockedVideo = uiState.dockedVideo
     val activeIndex =
         tabs.indexOfFirst { it.id == uiState.activeTabId }.coerceAtLeast(0)
+    val isLandscapeScreen =
+        LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    // Any docked video fills the whole screen once the device is turned to landscape.
+    val isFullscreenVideo =
+        dockedVideo != null && !isInPictureInPicture && isLandscapeScreen
 
     // Keep the last video object alive during shrink/fade exit animation.
     var lastRenderedVideo by remember { mutableStateOf<DockedVideo?>(null) }
@@ -174,6 +182,20 @@ fun BrowserScreen(
         controller.isAppearanceLightStatusBars = surfaceColor.luminance() > 0.5f
     }
 
+    // Full-screen docked video hides both system bars until the user leaves it (or swipes).
+    DisposableEffect(isFullscreenVideo) {
+        val window = (view.context as? Activity)?.window
+        if (window == null || !isFullscreenVideo) {
+            onDispose {}
+        } else {
+            val controller = WindowCompat.getInsetsController(window, view)
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+            onDispose { controller.show(WindowInsetsCompat.Type.systemBars()) }
+        }
+    }
+
     // Back navigation order: close video -> close sheet -> exit reading mode -> WebView history back.
     BackHandler(
         enabled =
@@ -193,14 +215,14 @@ fun BrowserScreen(
     }
 
     val blockedSchemeText = stringResource(R.string.error_blocked_scheme)
-    val castUnavailableText = stringResource(R.string.cast_unavailable)
+    val noStreamText = stringResource(R.string.video_stream_not_found)
     val shareChooserTitle = stringResource(R.string.share_chooser_title)
 
     LaunchedEffect(uiState.statusMessage) {
         val message =
             when (uiState.statusMessage) {
                 "BLOCKED_SCHEME" -> blockedSchemeText
-                "CAST_UNAVAILABLE" -> castUnavailableText
+                "NO_VIDEO_STREAM" -> noStreamText
                 else -> null
             }
         if (message != null) {
@@ -217,19 +239,21 @@ fun BrowserScreen(
     ) {
         val renderedVideo = dockedVideo ?: lastRenderedVideo
         val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-        val isLandscapeScreen =
-            LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-        val isLandscapeVideo = (dockedVideo?.aspectRatio ?: 1f) > 1f
-        val isFullscreenVideo =
-            dockedVideo != null &&
-                !isInPictureInPicture &&
-                isLandscapeScreen &&
-                isLandscapeVideo
+        // In portrait the pane keeps the video's aspect ratio: full width for landscape
+        // videos, or a narrower centered pane for tall portrait videos.
+        val portraitAspect =
+            (dockedVideo?.aspectRatio ?: renderedVideo?.aspectRatio ?: (16f / 9f))
+                .takeIf { it.isFinite() && it > 0f } ?: (16f / 9f)
         val portraitVideoHeight =
-            dockedVideo?.let { video ->
-                val aspect = video.aspectRatio.takeIf { it.isFinite() && it > 0f } ?: (16f / 9f)
-                (maxWidth / aspect).coerceAtMost(maxHeight / 3f)
-            } ?: 0.dp
+            dockedVideo?.let { (maxWidth / portraitAspect).coerceAtMost(maxHeight / 3f) } ?: 0.dp
+        val portraitVideoWidth = (portraitVideoHeight * portraitAspect).coerceAtMost(maxWidth)
+        val videoWidthTarget =
+            when {
+                isInPictureInPicture -> maxWidth
+                dockedVideo == null -> 0.dp
+                isFullscreenVideo -> maxWidth
+                else -> portraitVideoWidth
+            }
         val videoHeightTarget =
             when {
                 isInPictureInPicture -> maxHeight
@@ -243,6 +267,12 @@ fun BrowserScreen(
             } else {
                 0.dp
             }
+        val animatedVideoWidth =
+            animateDpAsState(
+                targetValue = videoWidthTarget,
+                animationSpec = GlideMotion.spatialFastSpring(),
+                label = "videoPaneWidth",
+            ).value.coerceAtLeast(0.dp)
         val animatedVideoHeight =
             animateDpAsState(
                 targetValue = videoHeightTarget,
@@ -340,6 +370,7 @@ fun BrowserScreen(
                                 userAgent = userAgent,
                             )
                         },
+                        onMediaStreamDetected = viewModel::onMediaStreamDetected,
                         suspendBackgroundWebViews = isInPictureInPicture,
                         isImeOpen = isPageKeyboardVisible,
                         modifier = Modifier.fillMaxSize(),
@@ -513,8 +544,8 @@ fun BrowserScreen(
             }
         }
 
-        // Split-out video pane: top pane using the video aspect ratio in portrait,
-        // and full-screen with object-fit cover in landscape when the video is landscape.
+        // Split-out video pane: sized to the video aspect ratio in portrait, and full-screen
+        // edge-to-edge in landscape.
         if (
             renderedVideo != null &&
                 (isInPictureInPicture || dockedVideo != null || animatedVideoHeight > 0.dp)
@@ -524,13 +555,15 @@ fun BrowserScreen(
                 isInPictureInPicture = isInPictureInPicture,
                 fillScreen = isFullscreenVideo,
                 onVideoBoundsChanged = onVideoBoundsChanged,
-                onCastClick = onCastVideo,
+                onVideoAspectRatioChanged = { ratio ->
+                    viewModel.onDockedVideoAspectRatioChanged(renderedVideo.id, ratio)
+                },
                 onCloseClick = viewModel::closeDockedVideo,
                 modifier =
                     Modifier
                         .align(Alignment.TopCenter)
-                        .fillMaxWidth()
                         .padding(top = animatedVideoTopInset)
+                        .width(animatedVideoWidth)
                         .height(animatedVideoHeight),
             )
         }

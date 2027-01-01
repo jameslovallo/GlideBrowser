@@ -2,6 +2,8 @@ package com.example.ui.browser
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.os.SystemClock
+import android.webkit.CookieManager
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -14,6 +16,9 @@ import com.example.data.OpenTabsRepository
 import com.example.data.SitePermission
 import com.example.data.SitePermissions
 import com.example.data.SiteSettingsStore
+import com.example.web.MediaStreamCandidate
+import com.example.web.MediaStreamDetector
+import com.example.web.MediaStreamKind
 import com.example.web.SiteIconResolver
 import com.example.web.UrlUtils
 import kotlinx.coroutines.Dispatchers
@@ -28,6 +33,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
 import java.util.UUID
+import kotlin.math.abs
 
 sealed interface WebCommand {
     data class LoadUrl(val tabId: String, val url: String) : WebCommand
@@ -63,6 +69,9 @@ class BrowserViewModel(
     private var persistJob: Job? = null
     private var pendingIncomingUrl: String? = null
     private val favoriteIconRequests = mutableSetOf<String>()
+    private val mediaStreamLock = Any()
+    private val mediaStreamCandidatesByTab = mutableMapOf<String, MutableList<MediaStreamCandidate>>()
+    private var mediaStreamSequence = 0L
 
     init {
         viewModelScope.launch {
@@ -553,6 +562,7 @@ class BrowserViewModel(
         if (idx == -1) return
         val remaining = currentTabs.filterNot { it.id == tabId }
         enqueueCommand(WebCommand.DestroyTab(tabId))
+        clearMediaStreams(tabId)
 
         if (remaining.isEmpty()) {
             _uiState.update {
@@ -742,6 +752,8 @@ class BrowserViewModel(
     }
 
     fun onPageStarted(tabId: String, url: String, canGoBack: Boolean, canGoForward: Boolean) {
+        // Streams sniffed on the previous document no longer describe this page.
+        clearMediaStreams(tabId)
         val previous = _uiState.value.tabs.firstOrNull { it.id == tabId }
         val changedOrigin =
             UrlUtils.extractOrigin(previous?.url) != UrlUtils.extractOrigin(url)
@@ -905,6 +917,37 @@ class BrowserViewModel(
         }
     }
 
+    /** Remembers a media request seen in a tab (called from WebView's background thread). */
+    fun onMediaStreamDetected(
+        tabId: String,
+        url: String,
+        requestHeaders: Map<String, String>?,
+    ) {
+        val kind = MediaStreamDetector.classifyRequest(url, requestHeaders) ?: return
+        val headers = MediaStreamDetector.sanitizeHeaders(requestHeaders)
+        val now = SystemClock.elapsedRealtime()
+        synchronized(mediaStreamLock) {
+            val list = mediaStreamCandidatesByTab.getOrPut(tabId) { mutableListOf() }
+            list.removeAll { it.url == url }
+            list.add(
+                MediaStreamCandidate(
+                    url = url,
+                    kind = kind,
+                    requestHeaders = headers,
+                    discoveredAtMs = now,
+                    sequence = ++mediaStreamSequence,
+                )
+            )
+            while (list.size > MediaStreamDetector.MAX_CANDIDATES_PER_TAB) {
+                list.removeAt(0)
+            }
+        }
+    }
+
+    private fun clearMediaStreams(tabId: String) {
+        synchronized(mediaStreamLock) { mediaStreamCandidatesByTab.remove(tabId) }
+    }
+
     fun onPlayingVideoLongPressed(
         tabId: String,
         rawJsResult: String?,
@@ -933,6 +976,63 @@ class BrowserViewModel(
                     16f / 9f
                 }
             val title = json.optString("title").trim().ifEmpty { UrlUtils.extractDomain(pageUrl) }
+            val isLive = json.optBoolean("isLive", false)
+
+            // A real http(s) src on the <video> element is the most exact source.
+            val directUrl =
+                json.optString("streamUrl").trim().takeIf { MediaStreamDetector.isPlayableUrl(it) }
+            val resourceUrls = buildList {
+                val array = json.optJSONArray("resourceUrls")
+                if (array != null) {
+                    for (i in 0 until array.length()) {
+                        val url = array.optString(i).trim()
+                        if (url.isNotEmpty()) add(url)
+                    }
+                }
+            }
+
+            val now = SystemClock.elapsedRealtime()
+            var streamUrl: String? = null
+            var streamKind: MediaStreamKind? = null
+            var streamHeaders: Map<String, String> = emptyMap()
+
+            if (directUrl != null) {
+                streamUrl = directUrl
+                streamKind = MediaStreamDetector.classifyUrl(directUrl)
+                streamHeaders = buildStreamHeaders(emptyMap(), directUrl, pageUrl, userAgent)
+            } else {
+                val jsCandidates =
+                    resourceUrls.mapNotNull { url ->
+                        MediaStreamDetector.classifyUrl(url)?.let { kind ->
+                            MediaStreamCandidate(
+                                url = url,
+                                kind = kind,
+                                discoveredAtMs = now,
+                                sequence = 0L,
+                            )
+                        }
+                    }
+                val sniffed =
+                    synchronized(mediaStreamLock) {
+                        mediaStreamCandidatesByTab[tabId]?.toList().orEmpty()
+                    }
+                val best = MediaStreamDetector.pickBest(jsCandidates + sniffed, now)
+                if (best != null) {
+                    streamUrl = best.url
+                    streamKind = best.kind
+                    streamHeaders =
+                        buildStreamHeaders(best.requestHeaders, best.url, pageUrl, userAgent)
+                }
+            }
+
+            val resolvedStreamUrl = streamUrl
+            if (resolvedStreamUrl == null) {
+                // No HLS/DASH/progressive URL was found for this video (for example a
+                // blob-only or DRM-protected player). Tell the user instead of docking a page.
+                _uiState.update { it.copy(statusMessage = "NO_VIDEO_STREAM") }
+                return
+            }
+
             val video =
                 DockedVideo(
                     id = "video_${UUID.randomUUID()}",
@@ -941,8 +1041,11 @@ class BrowserViewModel(
                     title = title,
                     aspectRatio = aspectRatio,
                     startPositionMs = startMs,
-                    isLive = json.optBoolean("isLive", false),
+                    isLive = isLive,
                     userAgent = userAgent?.takeIf { it.isNotBlank() },
+                    streamUrl = resolvedStreamUrl,
+                    streamKind = streamKind,
+                    streamHeaders = streamHeaders,
                 )
 
             _uiState.update { state ->
@@ -956,12 +1059,44 @@ class BrowserViewModel(
         }
     }
 
-    fun closeDockedVideo() {
-        _uiState.update { it.copy(dockedVideo = null) }
+    fun onDockedVideoAspectRatioChanged(videoId: String, aspectRatio: Float) {
+        if (!aspectRatio.isFinite() || aspectRatio <= 0f) return
+        val clamped = aspectRatio.coerceIn(0.1f, 10f)
+        _uiState.update { state ->
+            val video = state.dockedVideo
+            if (video == null || video.id != videoId || abs(video.aspectRatio - clamped) < 0.01f) {
+                state
+            } else {
+                state.copy(dockedVideo = video.copy(aspectRatio = clamped))
+            }
+        }
     }
 
-    fun showCastUnavailableMessage() {
-        _uiState.update { it.copy(statusMessage = "CAST_UNAVAILABLE") }
+    private fun buildStreamHeaders(
+        baseHeaders: Map<String, String>,
+        streamUrl: String,
+        pageUrl: String,
+        userAgent: String?,
+    ): Map<String, String> {
+        val headers = LinkedHashMap(MediaStreamDetector.sanitizeHeaders(baseHeaders))
+        fun hasHeader(name: String) = headers.keys.any { it.equals(name, ignoreCase = true) }
+        if (!hasHeader("Referer")) {
+            headers["Referer"] = pageUrl
+        }
+        if (!hasHeader("User-Agent") && !userAgent.isNullOrBlank()) {
+            headers["User-Agent"] = userAgent
+        }
+        if (!hasHeader("Cookie")) {
+            val cookie = runCatching { CookieManager.getInstance().getCookie(streamUrl) }.getOrNull()
+            if (!cookie.isNullOrBlank()) {
+                headers["Cookie"] = cookie
+            }
+        }
+        return headers
+    }
+
+    fun closeDockedVideo() {
+        _uiState.update { it.copy(dockedVideo = null) }
     }
 
     private fun updateTab(

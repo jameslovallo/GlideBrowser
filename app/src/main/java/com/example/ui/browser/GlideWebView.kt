@@ -87,6 +87,7 @@ import com.example.data.RuntimePermissionTracker
 import com.example.data.SitePermissions
 import com.example.ui.browser.components.GlideChromeMetrics
 import com.example.ui.theme.GlideMotion
+import com.example.web.MediaStreamDetector
 import com.example.web.UrlUtils
 import com.example.web.WebPageScripts
 import org.json.JSONObject
@@ -401,6 +402,8 @@ fun GlideWebViewPager(
     onPullProgress: (Float) -> Unit,
     onPullRefresh: () -> Unit,
     onPlayingVideoLongPressed: (tabId: String, rawJson: String?, userAgent: String?) -> Unit,
+    onMediaStreamDetected: (tabId: String, url: String, requestHeaders: Map<String, String>?) -> Unit =
+        { _, _, _ -> },
     sitePermissions: Map<String, SitePermissions> = emptyMap(),
     fullscreenController: WebFullscreenController? = null,
     suspendBackgroundWebViews: Boolean = false,
@@ -427,6 +430,7 @@ fun GlideWebViewPager(
     val latestOnPullProgress by rememberUpdatedState(onPullProgress)
     val latestOnPullRefresh by rememberUpdatedState(onPullRefresh)
     val latestOnPlayingVideoLongPressed by rememberUpdatedState(onPlayingVideoLongPressed)
+    val latestOnMediaStreamDetected by rememberUpdatedState(onMediaStreamDetected)
     val latestSitePermissions = rememberUpdatedState(sitePermissions)
     val latestFullscreenController = rememberUpdatedState(fullscreenController)
     val permissionContext = LocalContext.current
@@ -796,6 +800,12 @@ fun GlideWebViewPager(
                                 ) {
                                     return blockedResourceResponse()
                                 }
+                            }
+                            // Remember HLS/DASH/progressive media requests from this tab (including
+                            // cross-origin iframes) so a long-press on a video can play the stream natively.
+                            val requestHeaders = req.requestHeaders
+                            if (MediaStreamDetector.classifyRequest(reqUrl, requestHeaders) != null) {
+                                latestOnMediaStreamDetected(tabId, reqUrl, requestHeaders)
                             }
                         }
                         return null

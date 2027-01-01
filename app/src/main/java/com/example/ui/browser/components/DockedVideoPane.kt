@@ -1,22 +1,12 @@
 package com.example.ui.browser.components
 
-import android.annotation.SuppressLint
-import android.content.Context
 import android.graphics.Color as AndroidColor
 import android.graphics.Rect
-import android.media.MediaRouter
-import android.os.Handler
-import android.os.Looper
-import android.view.View
 import android.view.ViewGroup
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceRequest
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,14 +16,14 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Cast
-import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,18 +39,34 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.graphics.toRect
+import androidx.media3.cast.CastPlayer
+import androidx.media3.cast.MediaRouteButton
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
 import com.example.R
 import com.example.ui.browser.DockedVideo
-import com.example.web.UrlUtils
-import com.example.web.WebPageScripts
+import com.example.web.MediaStreamKind
+import java.util.Locale
 
 /**
- * Full-screen video surface opened by pressing and holding a playing video.
- * Loads the full page in its own WebView, then styles the page's HTML5 video element
- * as a fixed, top z-indexed element with native controls for regular videos only.
+ * Native video surface opened by pressing and holding a playing video. The detected stream
+ * (HLS, DASH, or a progressive file) plays in a Media3 ExoPlayer with native controls, Cast
+ * support, and no page UI.
  */
 @Composable
 fun DockedVideoPane(
@@ -68,12 +74,10 @@ fun DockedVideoPane(
     isInPictureInPicture: Boolean,
     fillScreen: Boolean = false,
     onVideoBoundsChanged: (Rect) -> Unit,
-    onCastClick: () -> Unit,
+    onVideoAspectRatioChanged: (Float) -> Unit,
     onCloseClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
-    val isWirelessCastConnected = rememberWirelessCastConnected(context)
     val latestOnBoundsChanged by rememberUpdatedState(onVideoBoundsChanged)
 
     Box(
@@ -88,14 +92,17 @@ fun DockedVideoPane(
                 }
                 .testTag("docked_video_pane"),
     ) {
-        FullPageVideoWebView(
+        NativeVideoPlayer(
             video = video,
-            useCover = fillScreen,
+            streamUrl = video.streamUrl,
+            isInPictureInPicture = isInPictureInPicture,
+            fillScreen = fillScreen,
+            onAspectRatioChanged = onVideoAspectRatioChanged,
             modifier = Modifier.fillMaxSize(),
         )
 
         // Overlay buttons stay above the video; touches outside them go straight to the
-        // page WebView so native video controls remain usable.
+        // native player controls.
         if (!isInPictureInPicture) {
             Box(
                 modifier =
@@ -110,24 +117,16 @@ fun DockedVideoPane(
                         .windowInsetsPadding(WindowInsets.statusBars)
                         .padding(horizontal = 10.dp, vertical = 8.dp),
             ) {
-                Surface(
-                    onClick = onCastClick,
-                    shape = CircleShape,
-                    color = Color.Black.copy(alpha = 0.56f),
-                    modifier =
-                        Modifier
-                            .align(Alignment.TopStart)
-                            .size(44.dp)
-                            .testTag("video_cast_button"),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector =
-                                if (isWirelessCastConnected) Icons.Rounded.CastConnected
-                                else Icons.Rounded.Cast,
-                            contentDescription = stringResource(R.string.action_cast_video),
-                            tint = Color.White,
-                            modifier = Modifier.size(22.dp),
+                // Media3 Cast button: opens the device picker and transfers playback to a
+                // Cast receiver; it stays hidden when no Cast routes are available.
+                Box(modifier = Modifier.align(Alignment.TopStart)) {
+                    CompositionLocalProvider(LocalContentColor provides Color.White) {
+                        MediaRouteButton(
+                            modifier =
+                                Modifier
+                                    .size(44.dp)
+                                    .background(Color.Black.copy(alpha = 0.56f), CircleShape)
+                                    .testTag("video_cast_button"),
                         )
                     }
                 }
@@ -156,174 +155,164 @@ fun DockedVideoPane(
     }
 }
 
-@SuppressLint("SetJavaScriptEnabled")
+/**
+ * Native playback for a detected stream. Uses Media3's CastPlayer (wrapping ExoPlayer as the
+ * local player) so the same controls work locally and on a Cast receiver.
+ */
 @Composable
-private fun FullPageVideoWebView(
+private fun NativeVideoPlayer(
     video: DockedVideo,
-    useCover: Boolean,
+    streamUrl: String,
+    isInPictureInPicture: Boolean,
+    fillScreen: Boolean,
+    onAspectRatioChanged: (Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val mainHandler = remember { Handler(Looper.getMainLooper()) }
-    val targetUrl = video.pageUrl
-    val startSeconds = if (video.isLive) 0.0 else (video.startPositionMs / 1000.0).coerceAtLeast(0.0)
-    val useCoverState = rememberUpdatedState(useCover)
+    val latestOnAspectRatioChanged by rememberUpdatedState(onAspectRatioChanged)
+    var playbackFailed by remember(video.id) { mutableStateOf(false) }
 
-    val videoWebView =
-        remember(video.id, targetUrl) {
-            WebView(context).apply {
-                layoutParams =
-                    FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT,
+    val activePlayer: Player =
+        remember(video.id, streamUrl) {
+            val headers = video.streamHeaders
+            val userAgent =
+                headers.entries.firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value
+            val extraHeaders = headers.filterKeys { !it.equals("User-Agent", ignoreCase = true) }
+            val httpDataSourceFactory =
+                DefaultHttpDataSource.Factory()
+                    .setAllowCrossProtocolRedirects(true)
+                    .setConnectTimeoutMs(15_000)
+                    .setReadTimeoutMs(15_000)
+                    .setDefaultRequestProperties(extraHeaders)
+            if (!userAgent.isNullOrBlank()) {
+                httpDataSourceFactory.setUserAgent(userAgent)
+            }
+            val audioAttributes =
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                    .build()
+            val exoPlayer =
+                ExoPlayer.Builder(context)
+                    .setAudioAttributes(audioAttributes, true)
+                    .setMediaSourceFactory(
+                        DefaultMediaSourceFactory(context)
+                            .setDataSourceFactory(httpDataSourceFactory)
                     )
-                setBackgroundColor(AndroidColor.BLACK)
-                overScrollMode = View.OVER_SCROLL_NEVER
-                keepScreenOn = true
-                settings.apply {
-                    javaScriptEnabled = true
-                    domStorageEnabled = true
-                    allowFileAccess = false
-                    allowContentAccess = false
-                    mediaPlaybackRequiresUserGesture = false
-                    javaScriptCanOpenWindowsAutomatically = false
-                    setSupportMultipleWindows(false)
-                    setSupportZoom(false)
-                    builtInZoomControls = false
-                    displayZoomControls = false
-                    useWideViewPort = true
-                    loadWithOverviewMode = true
-                    mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                    cacheMode = WebSettings.LOAD_DEFAULT
-                    if (!video.userAgent.isNullOrBlank()) {
-                        userAgentString = video.userAgent
+                    .build()
+            // CastPlayer routes playback locally through ExoPlayer and transfers it to a Cast
+            // receiver when a session is active. Fall back to plain ExoPlayer if Cast setup
+            // is unavailable on this device.
+            val player: Player =
+                runCatching { CastPlayer.Builder(context).setLocalPlayer(exoPlayer).build() }
+                    .getOrNull() ?: exoPlayer
+
+            val itemBuilder =
+                MediaItem.Builder()
+                    .setUri(streamUrl)
+                    .setMediaMetadata(MediaMetadata.Builder().setTitle(video.title).build())
+            when (video.streamKind) {
+                MediaStreamKind.HLS -> itemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
+                MediaStreamKind.DASH -> itemBuilder.setMimeType(MimeTypes.APPLICATION_MPD)
+                MediaStreamKind.PROGRESSIVE ->
+                    progressiveMimeType(streamUrl)?.let { itemBuilder.setMimeType(it) }
+                null -> Unit
+            }
+            player.setMediaItem(itemBuilder.build())
+            if (!video.isLive && video.startPositionMs > 0L) {
+                player.seekTo(video.startPositionMs)
+            }
+            player.playWhenReady = true
+            player.prepare()
+            player
+        }
+
+    DisposableEffect(activePlayer) {
+        val listener =
+            object : Player.Listener {
+                override fun onPlayerError(error: PlaybackException) {
+                    playbackFailed = true
+                }
+
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (playbackState == Player.STATE_READY) {
+                        playbackFailed = false
                     }
                 }
-                webChromeClient = WebChromeClient()
-                webViewClient =
-                    object : WebViewClient() {
-                        override fun shouldOverrideUrlLoading(
-                            view: WebView?,
-                            request: WebResourceRequest?,
-                        ): Boolean {
-                            val scheme = request?.url?.scheme?.lowercase() ?: return true
-                            return scheme != "http" && scheme != "https"
-                        }
 
-                        override fun onPageFinished(view: WebView?, url: String?) {
-                            if (view == null) return
-                            val script =
-                                WebPageScripts.presentVideoFullscreenJs(
-                                    startSeconds = startSeconds,
-                                    isLive = video.isLive,
-                                    useCover = useCoverState.value,
-                                )
-                            view.evaluateJavascript(script, null)
-                            mainHandler.postDelayed(
-                                {
-                                    view.evaluateJavascript(
-                                        WebPageScripts.presentVideoFullscreenJs(
-                                            startSeconds = startSeconds,
-                                            isLive = video.isLive,
-                                            useCover = useCoverState.value,
-                                        ),
-                                        null,
-                                    )
-                                },
-                                900L,
-                            )
-                            mainHandler.postDelayed(
-                                {
-                                    view.evaluateJavascript(
-                                        WebPageScripts.presentVideoFullscreenJs(
-                                            startSeconds = startSeconds,
-                                            isLive = video.isLive,
-                                            useCover = useCoverState.value,
-                                        ),
-                                        null,
-                                    )
-                                },
-                                2200L,
-                            )
-                        }
-                    }
-                if (UrlUtils.isSafeHttpUrl(targetUrl)) {
-                    loadUrl(targetUrl)
+                override fun onVideoSizeChanged(videoSize: VideoSize) {
+                    val width = videoSize.width
+                    val height = videoSize.height
+                    if (width <= 0 || height <= 0) return
+                    val pixelRatio = videoSize.pixelWidthHeightRatio.takeIf { it > 0f } ?: 1f
+                    latestOnAspectRatioChanged((width * pixelRatio) / height.toFloat())
                 }
             }
-        }
-
-    DisposableEffect(videoWebView) {
+        activePlayer.addListener(listener)
         onDispose {
-            mainHandler.removeCallbacksAndMessages(null)
-            (videoWebView.parent as? ViewGroup)?.removeView(videoWebView)
-            videoWebView.onPause()
-            videoWebView.loadUrl("about:blank")
-            videoWebView.stopLoading()
-            videoWebView.destroy()
+            activePlayer.removeListener(listener)
+            activePlayer.release()
         }
     }
 
-    LaunchedEffect(videoWebView, useCover) {
-        videoWebView.evaluateJavascript(WebPageScripts.setVideoObjectFitJs(useCover), null)
-    }
+    Box(modifier = modifier.background(Color.Black)) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ctx ->
+                PlayerView(ctx).apply {
+                    layoutParams =
+                        FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                        )
+                    useController = true
+                    controllerShowTimeoutMs = 3000
+                    setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    setShutterBackgroundColor(AndroidColor.BLACK)
+                    setKeepContentOnPlayerReset(true)
+                    keepScreenOn = true
+                    player = activePlayer
+                }
+            },
+            update = { view ->
+                view.player = activePlayer
+                view.useController = !isInPictureInPicture
+                // In landscape full-screen, landscape videos zoom to cover the whole screen,
+                // matching the previous cover behavior. Portrait videos keep fit and pillarbox.
+                view.resizeMode =
+                    if (fillScreen && video.aspectRatio > 1f) {
+                        AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                    } else {
+                        AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    }
+            },
+        )
 
-    AndroidView(
-        modifier = modifier,
-        factory = { videoWebView },
-        update = { },
-    )
+        if (playbackFailed) {
+            Column(
+                modifier = Modifier.fillMaxSize().padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+            ) {
+                Text(
+                    text = stringResource(R.string.video_playback_failed),
+                    color = Color.White,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.testTag("video_playback_error"),
+                )
+            }
+        }
+    }
 }
 
-@Composable
-private fun rememberWirelessCastConnected(context: Context): Boolean {
-    var connected by remember { mutableStateOf(false) }
-
-    DisposableEffect(context) {
-        val router =
-            try {
-                context.getSystemService(Context.MEDIA_ROUTER_SERVICE) as? MediaRouter
-            } catch (_: Exception) {
-                null
-            }
-
-        fun checkConnected(): Boolean {
-            if (router == null) return false
-            return try {
-                val route = router.getSelectedRoute(MediaRouter.ROUTE_TYPE_LIVE_VIDEO)
-                route != null && route != router.defaultRoute
-            } catch (_: Exception) {
-                false
-            }
-        }
-
-        connected = checkConnected()
-        val callback =
-            object : MediaRouter.SimpleCallback() {
-                override fun onRouteSelected(router: MediaRouter?, type: Int, info: MediaRouter.RouteInfo?) {
-                    connected = checkConnected()
-                }
-
-                override fun onRouteUnselected(router: MediaRouter?, type: Int, info: MediaRouter.RouteInfo?) {
-                    connected = checkConnected()
-                }
-
-                override fun onRouteChanged(router: MediaRouter?, info: MediaRouter.RouteInfo?) {
-                    connected = checkConnected()
-                }
-            }
-        try {
-            router?.addCallback(MediaRouter.ROUTE_TYPE_LIVE_VIDEO, callback)
-        } catch (_: Exception) {
-            // Ignore on devices restricting live video routing callback.
-        }
-        onDispose {
-            try {
-                router?.removeCallback(callback)
-            } catch (_: Exception) {
-            }
-        }
+private fun progressiveMimeType(streamUrl: String): String? {
+    val path = streamUrl.substringBefore('#').substringBefore('?').lowercase(Locale.ROOT)
+    return when {
+        path.endsWith(".mp4") || path.endsWith(".m4v") -> MimeTypes.VIDEO_MP4
+        path.endsWith(".webm") -> MimeTypes.VIDEO_WEBM
+        path.endsWith(".mkv") -> MimeTypes.VIDEO_MATROSKA
+        path.endsWith(".mov") -> "video/quicktime"
+        else -> null
     }
-
-    return connected
 }

@@ -48,10 +48,10 @@
     <string name="download_permission_denied">Storage access is needed to download files</string>
     <string name="error_page_title">Page unavailable</string>
     <string name="error_page_retry">Try again</string>
-    <string name="action_cast_video">Cast video</string>
     <string name="action_close_video">Close video</string>
-    <string name="cast_unavailable">Cast settings are unavailable on this device.</string>
     <string name="video_player_desc">Playing video</string>
+    <string name="video_stream_not_found">No playable video stream found for this video</string>
+    <string name="video_playback_failed">This video could not be played</string>
     <string name="site_settings_title">Site settings</string>
     <string name="site_settings_back">Back to tab options</string>
     <string name="site_settings_section_storage">Storage</string>

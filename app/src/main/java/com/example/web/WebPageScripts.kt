@@ -356,8 +356,11 @@ object WebPageScripts {
 
     /**
      * Hit-tests for an actively playing <video> under normalized viewport coordinates (0..1).
-     * Scans all <video> bounding boxes so transparent player overlays (YouTube, Vimeo, etc.)
-     * do not block detection. Pauses the matched in-page video so audio does not double.
+     * Scans all <video> bounding boxes, including same-origin iframes, so transparent player
+     * overlays (YouTube, Vimeo, etc.) do not block detection. Pauses the matched in-page video
+     * so audio does not double, and reports direct stream URLs plus recently loaded media
+     * resources so the app can play the stream natively. If the press lands on a cross-origin
+     * iframe (whose document cannot be inspected), returns an iframePress marker instead.
      */
     fun hitTestPlayingVideoJs(normX: Double, normY: Double): String {
         val safeX = normX.coerceIn(0.0, 1.0)
@@ -366,186 +369,147 @@ object WebPageScripts {
             (function() {
               var x = $safeX * (window.innerWidth || 0);
               var y = $safeY * (window.innerHeight || 0);
-              var videos = document.querySelectorAll('video');
-              var match = null;
-              var matchRect = null;
-              for (var i = 0; i < videos.length; i++) {
-                var v = videos[i];
-                if (!v || v.paused || v.ended || v.readyState < 2) continue;
-                var r = v.getBoundingClientRect();
-                if (r.width < 60 || r.height < 40) continue;
-                if (x >= r.left - 8 && x <= r.right + 8 && y >= r.top - 8 && y <= r.bottom + 8) {
-                  match = v;
-                  matchRect = r;
-                  break;
-                }
-              }
-              if (!match) return 'null';
-              var currentTime = isFinite(match.currentTime) ? match.currentTime : 0;
-              var vw = match.videoWidth || Math.round(matchRect.width) || 16;
-              var vh = match.videoHeight || Math.round(matchRect.height) || 9;
-              var isLive = false;
-              try {
-                if (match.duration === Infinity) isLive = true;
-              } catch (_) {}
-              try {
-                var ytPlayer = match.closest ? match.closest('.html5-video-player') : null;
-                if (ytPlayer && ytPlayer.querySelector('.ytp-live')) isLive = true;
-              } catch (_) {}
-              try { match.pause(); } catch (_) {}
-              return JSON.stringify({
-                currentTime: currentTime,
-                width: vw,
-                height: vh,
-                pageUrl: location.href || '',
-                title: document.title || '',
-                isLive: isLive
-              });
-            })();
-        """
-    }
 
-    /**
-     * Runs inside the full-page video WebView. Styles the page's HTML5 video element as a
-     * fixed, top z-indexed full-viewport surface and turns on native controls for regular
-     * videos, but not for live streams. Re-applies briefly so late player setup still sticks.
-     */
-    fun presentVideoFullscreenJs(
-        startSeconds: Double,
-        isLive: Boolean,
-        useCover: Boolean = false,
-    ): String {
-        val safeStart = if (startSeconds.isFinite() && startSeconds > 0.0) startSeconds else 0.0
-        val liveFlag = if (isLive) "true" else "false"
-        val fitValue = if (useCover) "cover" else "contain"
-        return """
-            (function() {
-              window.__glideVideoFit = '$fitValue';
-              var styleId = 'glide-fullscreen-video-style';
-              if (!document.getElementById(styleId)) {
-                var style = document.createElement('style');
-                style.id = styleId;
-                style.textContent =
-                  'html, body { overflow: hidden !important; background: #000 !important; }' +
-                  'video::-webkit-media-controls { display: flex !important; opacity: 1 !important; visibility: visible !important; }' +
-                  'video::-webkit-media-controls-enclosure { display: flex !important; }';
-                (document.head || document.documentElement).appendChild(style);
+              function isHttp(u) {
+                return typeof u === 'string' && /^https?:/i.test(u);
               }
-              var initialLive = $liveFlag;
-              function isLiveVideo(v) {
-                if (initialLive) return true;
-                try { if (v.duration === Infinity) return true; } catch (_) {}
+
+              function isMediaUrl(u) {
+                if (!isHttp(u)) return false;
+                var clean = u.split('#')[0].split('?')[0].toLowerCase();
+                return /\.(m3u8|m3u|mpd|mp4|m4v|webm|mkv|mov|ogv|3gp)$/.test(clean);
+              }
+
+              function collectResources(win, out) {
                 try {
-                  var p = v.closest ? v.closest('.html5-video-player') : null;
-                  if (p && p.querySelector && p.querySelector('.ytp-live')) return true;
-                } catch (_) {}
-                return false;
-              }
-              function findBest() {
-                var videos = document.querySelectorAll('video');
-                var best = null;
-                var bestScore = -1;
-                for (var i = 0; i < videos.length; i++) {
-                  var v = videos[i];
-                  if (!v) continue;
-                  var r = v.getBoundingClientRect();
-                  var score = Math.max(1, r.width) * Math.max(1, r.height);
-                  if (r.width <= 0 || r.height <= 0) score -= 1e12;
-                  if (v.readyState >= 2) score += 1e9;
-                  if (!v.paused && !v.ended) score += 1e10;
-                  if (score > bestScore) {
-                    bestScore = score;
-                    best = v;
+                  var entries = win.performance && win.performance.getEntriesByType
+                    ? win.performance.getEntriesByType('resource')
+                    : [];
+                  for (var i = entries.length - 1; i >= 0 && out.length < 16; i--) {
+                    var n = entries[i] && entries[i].name;
+                    if (n && isMediaUrl(n) && out.indexOf(n) === -1) out.push(n);
                   }
-                }
-                return best;
+                } catch (_) {}
               }
-              function apply() {
-                var best = findBest();
-                if (!best) return false;
-                var videos = document.querySelectorAll('video');
-                for (var j = 0; j < videos.length; j++) {
-                  if (videos[j] !== best) {
+
+              function collectResourcesDeep(doc, out) {
+                try { collectResources(doc.defaultView || window, out); } catch (_) {}
+                try {
+                  var frames = doc.querySelectorAll('iframe, frame');
+                  for (var i = 0; i < frames.length && out.length < 16; i++) {
                     try {
-                      videos[j].pause();
-                      videos[j].preload = 'none';
+                      var sub = frames[i].contentDocument;
+                      if (sub) collectResourcesDeep(sub, out);
                     } catch (_) {}
                   }
-                }
-                var live = isLiveVideo(best);
-                var s = best.style;
-                s.setProperty('position', 'fixed', 'important');
-                s.setProperty('inset', '0', 'important');
-                s.setProperty('top', '0', 'important');
-                s.setProperty('left', '0', 'important');
-                s.setProperty('right', '0', 'important');
-                s.setProperty('bottom', '0', 'important');
-                s.setProperty('width', '100vw', 'important');
-                s.setProperty('height', '100vh', 'important');
-                s.setProperty('max-width', 'none', 'important');
-                s.setProperty('max-height', 'none', 'important');
-                s.setProperty('min-width', '0', 'important');
-                s.setProperty('min-height', '0', 'important');
-                s.setProperty('margin', '0', 'important');
-                s.setProperty('padding', '0', 'important');
-                s.setProperty('border', '0', 'important');
-                s.setProperty('object-fit', window.__glideVideoFit || '$fitValue', 'important');
-                s.setProperty('background', '#000', 'important');
-                s.setProperty('z-index', '2147483647', 'important');
-                s.setProperty('transform', 'none', 'important');
-                s.setProperty('clip-path', 'none', 'important');
-                s.setProperty('opacity', '1', 'important');
-                s.setProperty('visibility', 'visible', 'important');
-                s.setProperty('display', 'block', 'important');
-                best.controls = !live;
-                best.playsInline = true;
-                if (!live && $safeStart > 0.5 && !best.__glideSeeked && best.readyState >= 1) {
-                  best.__glideSeeked = true;
-                  if (Math.abs((best.currentTime || 0) - $safeStart) > 2) {
-                    try { best.currentTime = $safeStart; } catch (_) {}
-                  }
-                }
-                try {
-                  var p = best.play();
-                  if (p && typeof p.catch === 'function') p.catch(function() {});
                 } catch (_) {}
-                return true;
               }
-              if (window.__glideFullscreenVideoTimer) {
-                clearInterval(window.__glideFullscreenVideoTimer);
-                window.__glideFullscreenVideoTimer = null;
-              }
-              apply();
-              var tries = 0;
-              var timer = setInterval(function() {
-                tries++;
-                var found = apply();
-                if (tries >= 30 || (found && tries >= 10)) {
-                  clearInterval(timer);
-                  if (window.__glideFullscreenVideoTimer === timer) {
-                    window.__glideFullscreenVideoTimer = null;
-                  }
-                }
-              }, 500);
-              window.__glideFullscreenVideoTimer = timer;
-              return 'true';
-            })();
-        """
-    }
 
-    /** Updates the isolated video's object-fit immediately, e.g. after a screen rotation. */
-    fun setVideoObjectFitJs(useCover: Boolean): String {
-        val fitValue = if (useCover) "cover" else "contain"
-        return """
-            (function() {
-              window.__glideVideoFit = '$fitValue';
-              var videos = document.querySelectorAll('video');
-              for (var i = 0; i < videos.length; i++) {
+              function findVideoInDocument(doc, offsetX, offsetY) {
                 try {
-                  videos[i].style.setProperty('object-fit', '$fitValue', 'important');
+                  var videos = doc.querySelectorAll('video');
+                  for (var i = 0; i < videos.length; i++) {
+                    var v = videos[i];
+                    if (!v || v.paused || v.ended || v.readyState < 2) continue;
+                    var r = v.getBoundingClientRect();
+                    if (r.width < 60 || r.height < 40) continue;
+                    var left = offsetX + r.left, top = offsetY + r.top;
+                    var right = offsetX + r.right, bottom = offsetY + r.bottom;
+                    if (x >= left - 8 && x <= right + 8 && y >= top - 8 && y <= bottom + 8) {
+                      return v;
+                    }
+                  }
                 } catch (_) {}
+                try {
+                  var frames = doc.querySelectorAll('iframe, frame');
+                  for (var j = 0; j < frames.length; j++) {
+                    var frameEl = frames[j];
+                    var fr = frameEl.getBoundingClientRect();
+                    var fleft = offsetX + fr.left, ftop = offsetY + fr.top;
+                    var fright = offsetX + fr.right, fbottom = offsetY + fr.bottom;
+                    if (x < fleft || x > fright || y < ftop || y > fbottom) continue;
+                    var subDoc = null;
+                    try { subDoc = frameEl.contentDocument; } catch (_) { subDoc = null; }
+                    if (!subDoc) continue;
+                    var found = findVideoInDocument(
+                      subDoc,
+                      fleft + (frameEl.clientLeft || 0),
+                      ftop + (frameEl.clientTop || 0)
+                    );
+                    if (found) return found;
+                  }
+                } catch (_) {}
+                return null;
               }
-              return 'true';
+
+              function directUrlOf(v) {
+                try {
+                  if (isHttp(v.currentSrc)) return v.currentSrc;
+                } catch (_) {}
+                try {
+                  if (isHttp(v.src)) return v.src;
+                } catch (_) {}
+                try {
+                  var sources = v.querySelectorAll('source');
+                  for (var s = 0; s < sources.length; s++) {
+                    if (isHttp(sources[s].src)) return sources[s].src;
+                  }
+                } catch (_) {}
+                return '';
+              }
+
+              var match = findVideoInDocument(document, 0, 0);
+              if (match) {
+                var currentTime = isFinite(match.currentTime) ? match.currentTime : 0;
+                var vw = match.videoWidth || 16;
+                var vh = match.videoHeight || 9;
+                var isLive = false;
+                try {
+                  if (match.duration === Infinity) isLive = true;
+                } catch (_) {}
+                try {
+                  var ytPlayer = match.closest ? match.closest('.html5-video-player') : null;
+                  if (ytPlayer && ytPlayer.querySelector('.ytp-live')) isLive = true;
+                } catch (_) {}
+                var resources = [];
+                collectResourcesDeep(document, resources);
+                try { match.pause(); } catch (_) {}
+                return JSON.stringify({
+                  currentTime: currentTime,
+                  width: vw,
+                  height: vh,
+                  pageUrl: location.href || '',
+                  title: document.title || '',
+                  isLive: isLive,
+                  streamUrl: directUrlOf(match),
+                  resourceUrls: resources
+                });
+              }
+
+              // No inspectable playing video. If the press is over an iframe (for example a
+              // cross-origin embed), tell the app so it can use a stream that iframe requested.
+              var hit = document.elementFromPoint ? document.elementFromPoint(x, y) : null;
+              var cur = hit;
+              var depth = 0;
+              while (cur && depth < 10) {
+                var tag = (cur.tagName || '').toUpperCase();
+                if (tag === 'IFRAME' || tag === 'FRAME') {
+                  return JSON.stringify({
+                    iframePress: true,
+                    currentTime: 0,
+                    width: 16,
+                    height: 9,
+                    pageUrl: location.href || '',
+                    title: document.title || '',
+                    isLive: false,
+                    streamUrl: '',
+                    resourceUrls: []
+                  });
+                }
+                cur = cur.parentElement;
+                depth++;
+              }
+              return 'null';
             })();
         """
     }

@@ -5,6 +5,7 @@ import com.example.adblock.AdBlockUiState
 import com.example.data.FavoriteEntity
 import com.example.data.FavoriteFolderEntity
 import com.example.data.SitePermissions
+import com.example.web.MediaStreamKind
 import com.example.web.UrlUtils
 
 data class BrowserTab(
@@ -75,6 +76,10 @@ data class DockedVideo(
     val startPositionMs: Long,
     val isLive: Boolean = false,
     val userAgent: String? = null,
+    /** Direct HLS/DASH/progressive URL played by the native player. */
+    val streamUrl: String,
+    val streamKind: MediaStreamKind? = null,
+    val streamHeaders: Map<String, String> = emptyMap(),
 ) {
     /** Clamped strictly inside Android PictureInPictureParams bounds [1:2.39, 2.39:1]. */
     val safePipAspectRatio: Float
