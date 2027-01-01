@@ -80,6 +80,8 @@ data class DockedVideo(
     val streamUrl: String,
     val streamKind: MediaStreamKind? = null,
     val streamHeaders: Map<String, String> = emptyMap(),
+    /** Token for the local proxy session owned by this video, if playback uses one. */
+    val proxySessionToken: String? = null,
 ) {
     /** Clamped strictly inside Android PictureInPictureParams bounds [1:2.39, 2.39:1]. */
     val safePipAspectRatio: Float

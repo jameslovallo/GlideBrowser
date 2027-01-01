@@ -58,6 +58,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomAppBarDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -177,11 +178,13 @@ fun FloatingTabCapsuleDock(
     val density = LocalDensity.current
     val imeVisible = WindowInsets.ime.getBottom(density) > 0
     val isToolbarDocked = !isSheetOpen
+    val hasNoTabs = tabs.isEmpty()
+    val showUrlBar = isUrlSheetOpen || hasNoTabs
     val bottomPadding =
         animateDpAsState(
             targetValue =
                 when {
-                    isUrlSheetOpen && imeVisible -> 10.dp
+                    showUrlBar && imeVisible -> 10.dp
                     isToolbarDocked -> 14.dp
                     else -> GlideChromeMetrics.BottomMargin
                 },
@@ -247,7 +250,7 @@ fun FloatingTabCapsuleDock(
 
     val capsuleColor by animateColorAsState(
         targetValue =
-            if (isUrlSheetOpen) MaterialTheme.colorScheme.surfaceContainerHighest
+            if (showUrlBar) MaterialTheme.colorScheme.surfaceContainerHighest
             else MaterialTheme.colorScheme.surfaceContainerHigh,
         animationSpec = GlideMotion.spatialFastSpring(),
         label = "capsuleColor",
@@ -269,7 +272,7 @@ fun FloatingTabCapsuleDock(
                 Modifier
                     .fillMaxWidth()
                     .widthIn(max = 600.dp)
-                    .then(if (isUrlSheetOpen) Modifier.imePadding() else Modifier),
+                    .then(if (showUrlBar) Modifier.imePadding() else Modifier),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
         // Floating favorites strip transitions in sync with the URL bar and Close button.
@@ -289,7 +292,7 @@ fun FloatingTabCapsuleDock(
                 favorites.filter { it.folderId in validFolderIds }.groupBy { it.folderId.orEmpty() }
             }
         val showFavoritesStrip =
-            isUrlSheetOpen && (favorites.isNotEmpty() || favoriteFolders.isNotEmpty())
+            showUrlBar && (favorites.isNotEmpty() || favoriteFolders.isNotEmpty())
 
         AnimatedVisibility(
             visible = showFavoritesStrip,
@@ -367,7 +370,7 @@ fun FloatingTabCapsuleDock(
                     .fillMaxWidth()
                     .background(toolbarBgColor)
                     .then(
-                        if (isUrlSheetOpen && imeVisible) Modifier
+                        if (showUrlBar && imeVisible) Modifier
                         else Modifier.windowInsetsPadding(WindowInsets.navigationBars)
                     )
         ) {
@@ -393,7 +396,7 @@ fun FloatingTabCapsuleDock(
                 // Reserve flexible width so the Plus/Close button stays anchored bottom-right when capsule hides.
             Box(modifier = Modifier.weight(1f)) {
                 androidx.compose.animation.AnimatedVisibility(
-                    visible = showCapsule || isUrlSheetOpen,
+                    visible = showCapsule || showUrlBar,
                     enter = fadeIn(GlideMotion.spatialFastSpring()),
                     exit = fadeOut(GlideMotion.spatialFastSpring()),
                 ) {
@@ -404,7 +407,7 @@ fun FloatingTabCapsuleDock(
                                 .fillMaxWidth()
                                 .height(GlideChromeMetrics.CapsuleHeight)
                                 .testTag(
-                                    if (isUrlSheetOpen) "url_entry_sheet"
+                                    if (showUrlBar) "url_entry_sheet"
                                     else "tab_capsule_surface"
                                 ),
                         shape = CircleShape,
@@ -413,7 +416,7 @@ fun FloatingTabCapsuleDock(
                         shadowElevation = chromeShadowElevation,
                     ) {
                         AnimatedContent(
-                            targetState = isUrlSheetOpen,
+                            targetState = showUrlBar,
                             transitionSpec = {
                                 fadeIn(GlideMotion.spatialFastSpring())
                                     .togetherWith(fadeOut(GlideMotion.spatialFastSpring()))
@@ -454,13 +457,15 @@ fun FloatingTabCapsuleDock(
             val trimmedUrlInput = urlFieldValue.text.trim()
             val isUrlInput = trimmedUrlInput.isNotEmpty() && UrlUtils.isUrlInput(trimmedUrlInput)
             val isDestructive = isTabActionsOpen && !isUrlSheetOpen
+            val showSettingsAction = hasNoTabs && trimmedUrlInput.isEmpty()
             DockActionButton(
-                isUrlMode = isUrlSheetOpen,
+                isUrlMode = showUrlBar,
                 destructive = isDestructive,
                 icon =
                     when {
                         isDestructive -> Icons.Rounded.DeleteOutline
-                        !isUrlSheetOpen -> Icons.Rounded.Add
+                        showSettingsAction -> Icons.Rounded.Settings
+                        !showUrlBar -> Icons.Rounded.Add
                         trimmedUrlInput.isEmpty() -> Icons.Rounded.ContentPaste
                         isUrlInput -> Icons.Rounded.Public
                         else -> Icons.Rounded.Search
@@ -468,7 +473,8 @@ fun FloatingTabCapsuleDock(
                 contentDescription =
                     when {
                         isDestructive -> stringResource(R.string.action_close_tab)
-                        !isUrlSheetOpen -> stringResource(R.string.action_new_tab)
+                        showSettingsAction -> stringResource(R.string.action_open_settings)
+                        !showUrlBar -> stringResource(R.string.action_new_tab)
                         trimmedUrlInput.isEmpty() ->
                             stringResource(R.string.action_paste_and_go)
                         isUrlInput -> stringResource(R.string.action_go)
@@ -478,7 +484,9 @@ fun FloatingTabCapsuleDock(
                 onClick = {
                     if (isDestructive) {
                         onCloseActionTab()
-                    } else if (!isUrlSheetOpen) {
+                    } else if (showSettingsAction) {
+                        onPlusButtonLongClick()
+                    } else if (!showUrlBar) {
                         onPlusButtonClick()
                     } else if (trimmedUrlInput.isEmpty()) {
                         val pasted = clipboard.getText()?.text?.trim().orEmpty()

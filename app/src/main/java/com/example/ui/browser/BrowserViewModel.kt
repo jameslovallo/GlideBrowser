@@ -17,10 +17,12 @@ import com.example.data.SitePermission
 import com.example.data.SitePermissions
 import com.example.data.SiteSettingsStore
 import com.example.data.TopLevelFavoriteItem
+import com.example.web.LocalStreamProxy
 import com.example.web.MediaStreamCandidate
 import com.example.web.MediaStreamDetector
 import com.example.web.MediaStreamKind
 import com.example.web.SiteIconResolver
+import com.example.web.StripchatStreamResolver
 import com.example.web.UrlUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -73,6 +75,10 @@ class BrowserViewModel(
     private val mediaStreamLock = Any()
     private val mediaStreamCandidatesByTab = mutableMapOf<String, MutableList<MediaStreamCandidate>>()
     private var mediaStreamSequence = 0L
+    private val streamProxy = LocalStreamProxy()
+    private val stripchatResolver = StripchatStreamResolver()
+    private var stripchatResolveJob: Job? = null
+    private var dockedVideoRequestGeneration = 0L
 
     init {
         viewModelScope.launch {
@@ -976,6 +982,9 @@ class BrowserViewModel(
             val pageUrl = json.optString("pageUrl").trim()
             if (!UrlUtils.isSafeHttpUrl(pageUrl)) return
 
+            val requestGeneration = ++dockedVideoRequestGeneration
+            stripchatResolveJob?.cancel()
+
             val currentSeconds = json.optDouble("currentTime", 0.0)
             val startMs =
                 if (currentSeconds.isFinite() && currentSeconds > 0.0) {
@@ -1006,6 +1015,78 @@ class BrowserViewModel(
                     }
                 }
             }
+            val sniffed =
+                synchronized(mediaStreamLock) {
+                    mediaStreamCandidatesByTab[tabId]?.toList().orEmpty()
+                }
+
+            if (StripchatStreamResolver.isStripchatPage(pageUrl)) {
+                val stripchatInfo = StripchatStreamResolver.infoFromJson(json.optJSONObject("stripchat"))
+                val observedUrls =
+                    buildList {
+                        addAll(resourceUrls)
+                        sniffed.forEach { add(it.url) }
+                    }
+                val pageCookie = runCatching { CookieManager.getInstance().getCookie(pageUrl) }.getOrNull()
+                stripchatResolveJob =
+                    viewModelScope.launch {
+                        val resolution =
+                            withContext(Dispatchers.IO) {
+                                stripchatResolver.resolve(
+                                    pageUrl = pageUrl,
+                                    jsInfo = stripchatInfo,
+                                    observedUrls = observedUrls,
+                                    userAgent = userAgent,
+                                    pageCookie = pageCookie,
+                                )
+                            }
+                        if (requestGeneration != dockedVideoRequestGeneration) return@launch
+                        if (resolution == null) {
+                            _uiState.update { it.copy(statusMessage = "NO_VIDEO_STREAM") }
+                            return@launch
+                        }
+                        val capturedHeaders =
+                            sniffed.asReversed().firstOrNull { candidate ->
+                                candidate.requestHeaders.isNotEmpty() &&
+                                    (candidate.url.contains("doppiocdn", ignoreCase = true) ||
+                                        candidate.url.contains("stripchat", ignoreCase = true))
+                            }?.requestHeaders
+                                ?: sniffed.asReversed().firstOrNull { it.requestHeaders.isNotEmpty() }?.requestHeaders
+                                ?: emptyMap()
+                        val proxyHeaders = buildStripchatProxyHeaders(pageUrl, userAgent, capturedHeaders)
+                        val masterCookie =
+                            runCatching { CookieManager.getInstance().getCookie(resolution.masterUrl) }.getOrNull()
+                        val handle =
+                            withContext(Dispatchers.IO) {
+                                streamProxy.openSession(resolution.masterUrl, proxyHeaders, masterCookie)
+                            }
+                        if (requestGeneration != dockedVideoRequestGeneration) {
+                            streamProxy.releaseSession(handle?.token)
+                            return@launch
+                        }
+                        if (handle == null) {
+                            _uiState.update { it.copy(statusMessage = "NO_VIDEO_STREAM") }
+                            return@launch
+                        }
+                        val video =
+                            DockedVideo(
+                                id = "video_${UUID.randomUUID()}",
+                                sourceTabId = tabId,
+                                pageUrl = pageUrl,
+                                title = title.ifEmpty { resolution.title },
+                                aspectRatio = aspectRatio,
+                                startPositionMs = 0L,
+                                isLive = true,
+                                userAgent = userAgent?.takeIf { it.isNotBlank() },
+                                streamUrl = handle.proxyUrl,
+                                streamKind = MediaStreamKind.HLS,
+                                streamHeaders = emptyMap(),
+                                proxySessionToken = handle.token,
+                            )
+                        showDockedVideo(video)
+                    }
+                return
+            }
 
             val now = SystemClock.elapsedRealtime()
             var streamUrl: String? = null
@@ -1027,10 +1108,6 @@ class BrowserViewModel(
                                 sequence = 0L,
                             )
                         }
-                    }
-                val sniffed =
-                    synchronized(mediaStreamLock) {
-                        mediaStreamCandidatesByTab[tabId]?.toList().orEmpty()
                     }
                 val best = MediaStreamDetector.pickBest(jsCandidates + sniffed, now)
                 if (best != null) {
@@ -1064,14 +1141,46 @@ class BrowserViewModel(
                     streamHeaders = streamHeaders,
                 )
 
-            _uiState.update { state ->
-                state.copy(
-                    dockedVideo = video,
-                    isBottomChromeVisible = true,
-                )
-            }
+            showDockedVideo(video)
         } catch (_: Exception) {
             // Ignore malformed video hit-test result safely.
+        }
+    }
+
+    private fun buildStripchatProxyHeaders(
+        pageUrl: String,
+        userAgent: String?,
+        capturedHeaders: Map<String, String>,
+    ): Map<String, String> {
+        val headers = LinkedHashMap<String, String>()
+        for ((name, value) in MediaStreamDetector.sanitizeHeaders(capturedHeaders)) {
+            if (name.equals("Cookie", ignoreCase = true) || name.equals("Accept-Encoding", ignoreCase = true)) {
+                continue
+            }
+            headers[name] = value
+        }
+        fun addIfMissing(name: String, value: String?) {
+            if (!value.isNullOrBlank() && headers.keys.none { it.equals(name, ignoreCase = true) }) {
+                headers[name] = value
+            }
+        }
+        addIfMissing("Referer", pageUrl)
+        addIfMissing("Origin", UrlUtils.extractOrigin(pageUrl) ?: "https://stripchat.com")
+        addIfMissing("User-Agent", userAgent)
+        addIfMissing("Accept", "*/*")
+        return headers
+    }
+
+    private fun showDockedVideo(video: DockedVideo) {
+        val previousToken = _uiState.value.dockedVideo?.proxySessionToken
+        _uiState.update { state ->
+            state.copy(
+                dockedVideo = video,
+                isBottomChromeVisible = true,
+            )
+        }
+        if (previousToken != null && previousToken != video.proxySessionToken) {
+            streamProxy.releaseSession(previousToken)
         }
     }
 
@@ -1112,7 +1221,18 @@ class BrowserViewModel(
     }
 
     fun closeDockedVideo() {
+        dockedVideoRequestGeneration++
+        stripchatResolveJob?.cancel()
+        val token = _uiState.value.dockedVideo?.proxySessionToken
         _uiState.update { it.copy(dockedVideo = null) }
+        streamProxy.releaseSession(token)
+    }
+
+    override fun onCleared() {
+        stripchatResolveJob?.cancel()
+        streamProxy.close()
+        stripchatResolver.close()
+        super.onCleared()
     }
 
     private fun updateTab(

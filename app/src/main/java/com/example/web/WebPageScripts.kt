@@ -550,6 +550,136 @@ object WebPageScripts {
                 return '';
               }
 
+              function extractBalancedJsonAt(text, openIndex) {
+                if (openIndex < 0 || openIndex >= text.length) return '';
+                var open = text[openIndex];
+                if (open !== '{' && open !== '[') return '';
+                var depth = 0;
+                var inString = false;
+                var escaped = false;
+                for (var index = openIndex; index < text.length; index++) {
+                  var ch = text[index];
+                  if (inString) {
+                    if (escaped) {
+                      escaped = false;
+                    } else if (ch === '\\') {
+                      escaped = true;
+                    } else if (ch === '"') {
+                      inString = false;
+                    }
+                    continue;
+                  }
+                  if (ch === '"') {
+                    inString = true;
+                  } else if (ch === '{' || ch === '[') {
+                    depth += 1;
+                  } else if (ch === '}' || ch === ']') {
+                    depth -= 1;
+                    if (depth === 0) return text.slice(openIndex, index + 1);
+                  }
+                }
+                return '';
+              }
+
+              function interpretStripchatState(state) {
+                if (!state || typeof state !== 'object') return null;
+                var viewCam = state.viewCam;
+                if (!viewCam || typeof viewCam !== 'object') return null;
+                var model = viewCam.model;
+                if (!model || typeof model !== 'object') return null;
+                var id = '';
+                if (typeof model.id === 'string') {
+                  id = model.id.trim();
+                } else if (typeof model.id === 'number' && isFinite(model.id)) {
+                  id = String(Math.trunc(model.id));
+                }
+                var config = state.configV3 && typeof state.configV3 === 'object' ? state.configV3 : {};
+                var initialCommon = config.initialCommon && typeof config.initialCommon === 'object' ? config.initialCommon : null;
+                var statics = config['static'] && typeof config['static'] === 'object' ? config['static'] : null;
+                var host = '';
+                if (initialCommon && typeof initialCommon.hlsStreamHost === 'string' && initialCommon.hlsStreamHost.trim()) {
+                  host = initialCommon.hlsStreamHost.trim();
+                } else if (statics && typeof statics.hlsStreamHost === 'string' && statics.hlsStreamHost.trim()) {
+                  host = statics.hlsStreamHost.trim();
+                } else if (initialCommon && typeof initialCommon.defaultHlsStreamHost === 'string' && initialCommon.defaultHlsStreamHost.trim()) {
+                  host = initialCommon.defaultHlsStreamHost.trim();
+                }
+                return {
+                  modelId: id,
+                  streamName: typeof viewCam.streamName === 'string' ? viewCam.streamName.trim() : '',
+                  username: typeof model.username === 'string' ? model.username : '',
+                  name: typeof model.name === 'string' ? model.name : '',
+                  isLive: model.isLive === true,
+                  status: typeof model.status === 'string' ? model.status : '',
+                  hlsStreamHost: host
+                };
+              }
+
+              function stripchatInfoMatchesLocation(info) {
+                if (!info) return false;
+                var username = typeof info.username === 'string' ? info.username.trim().toLowerCase() : '';
+                if (!username) return true;
+                try {
+                  var pathname = typeof location.pathname === 'string' ? location.pathname : '';
+                  if (!pathname) return true;
+                  var segments = pathname.split('/').filter(Boolean);
+                  for (var i = 0; i < segments.length; i++) {
+                    var segment = segments[i];
+                    try { segment = decodeURIComponent(segment); } catch (_) {}
+                    if (segment.toLowerCase() === username) return true;
+                  }
+                  return false;
+                } catch (_) {
+                  return true;
+                }
+              }
+
+              function extractStripchatInfoFromText(text) {
+                if (typeof text !== 'string' || text.indexOf('__PRELOADED_STATE__') === -1) return null;
+                var marker = /__PRELOADED_STATE__\s*=/g;
+                var match;
+                while ((match = marker.exec(text)) !== null) {
+                  var afterMarker = match.index + match[0].length;
+                  var braceIndex = text.indexOf('{', afterMarker);
+                  if (braceIndex < 0) break;
+                  if (text.slice(afterMarker, braceIndex).trim() !== '') continue;
+                  var stateText = extractBalancedJsonAt(text, braceIndex);
+                  if (!stateText) continue;
+                  try {
+                    var info = interpretStripchatState(JSON.parse(stateText));
+                    if (info) return info;
+                  } catch (_) {}
+                }
+                return null;
+              }
+
+              function extractStripchatInfo() {
+                var scHost = (location.hostname || '').toLowerCase();
+                if (scHost !== 'stripchat.com' && scHost.slice(-14) !== '.stripchat.com') return null;
+                try {
+                  if (window.__PRELOADED_STATE__) {
+                    var winInfo = interpretStripchatState(window.__PRELOADED_STATE__);
+                    if (winInfo && stripchatInfoMatchesLocation(winInfo)) return winInfo;
+                  }
+                } catch (_) {}
+                try {
+                  var scripts = document.querySelectorAll('script');
+                  for (var i = 0; i < scripts.length; i++) {
+                    var text = scripts[i] && typeof scripts[i].textContent === 'string' ? scripts[i].textContent : '';
+                    if (text.indexOf('__PRELOADED_STATE__') === -1) continue;
+                    var info = extractStripchatInfoFromText(text);
+                    if (info && stripchatInfoMatchesLocation(info)) return info;
+                  }
+                } catch (_) {}
+                try {
+                  var html = document.documentElement ? document.documentElement.innerHTML : '';
+                  var htmlInfo = extractStripchatInfoFromText(html);
+                  return htmlInfo && stripchatInfoMatchesLocation(htmlInfo) ? htmlInfo : null;
+                } catch (_) {
+                  return null;
+                }
+              }
+
               var found = findVideoInDocument(document, x, y);
               var match = found.video;
               if (match) {
@@ -575,7 +705,8 @@ object WebPageScripts {
                   title: document.title || '',
                   isLive: isLive,
                   streamUrl: directUrlOf(match),
-                  resourceUrls: resources
+                  resourceUrls: resources,
+                  stripchat: extractStripchatInfo()
                 });
               }
 
@@ -592,7 +723,8 @@ object WebPageScripts {
                   title: document.title || '',
                   isLive: false,
                   streamUrl: '',
-                  resourceUrls: []
+                  resourceUrls: [],
+                  stripchat: extractStripchatInfo()
                 });
               }
               return 'null';
