@@ -172,21 +172,23 @@ fun FloatingTabCapsuleDock(
     val density = LocalDensity.current
     val imeVisible = WindowInsets.ime.getBottom(density) > 0
     val isToolbarDocked = !isUrlSheetOpen && !isSheetOpen
-    val bottomPadding by animateDpAsState(
-        targetValue =
-            when {
-                isUrlSheetOpen && imeVisible -> 10.dp
-                isToolbarDocked -> 14.dp
-                else -> GlideChromeMetrics.BottomMargin
-            },
-        animationSpec = GlideMotion.spatialFastSpring(),
-        label = "dockBottomPadding",
-    )
-    val topPadding by animateDpAsState(
-        targetValue = if (isToolbarDocked) 14.dp else 0.dp,
-        animationSpec = GlideMotion.spatialFastSpring(),
-        label = "dockTopPadding",
-    )
+    val bottomPadding =
+        animateDpAsState(
+            targetValue =
+                when {
+                    isUrlSheetOpen && imeVisible -> 10.dp
+                    isToolbarDocked -> 14.dp
+                    else -> GlideChromeMetrics.BottomMargin
+                },
+            animationSpec = GlideMotion.spatialFastSpring(),
+            label = "dockBottomPadding",
+        ).value.coerceAtLeast(0.dp)
+    val topPadding =
+        animateDpAsState(
+            targetValue = if (isToolbarDocked) 14.dp else 0.dp,
+            animationSpec = GlideMotion.spatialFastSpring(),
+            label = "dockTopPadding",
+        ).value.coerceAtLeast(0.dp)
     val toolbarBgColor by animateColorAsState(
         targetValue =
             if (isToolbarDocked) BottomAppBarDefaults.containerColor
@@ -199,16 +201,18 @@ fun FloatingTabCapsuleDock(
         animationSpec = GlideMotion.effectsSpring(),
         label = "dockDividerAlpha",
     )
-    val chromeShadowElevation by animateDpAsState(
-        targetValue = if (isToolbarDocked) 0.dp else 6.dp,
-        animationSpec = GlideMotion.spatialFastSpring(),
-        label = "dockShadowElevation",
-    )
-    val chromeTonalElevation by animateDpAsState(
-        targetValue = if (isToolbarDocked) 2.dp else 3.dp,
-        animationSpec = GlideMotion.spatialFastSpring(),
-        label = "dockTonalElevation",
-    )
+    val chromeShadowElevation =
+        animateDpAsState(
+            targetValue = if (isToolbarDocked) 0.dp else 6.dp,
+            animationSpec = GlideMotion.spatialFastSpring(),
+            label = "dockShadowElevation",
+        ).value.coerceAtLeast(0.dp)
+    val chromeTonalElevation =
+        animateDpAsState(
+            targetValue = if (isToolbarDocked) 2.dp else 3.dp,
+            animationSpec = GlideMotion.spatialFastSpring(),
+            label = "dockTonalElevation",
+        ).value.coerceAtLeast(0.dp)
 
     val keyboardController = LocalSoftwareKeyboardController.current
     val clipboard = LocalClipboardManager.current
@@ -486,7 +490,7 @@ private fun CapsuleUrlInput(
     val keyboardController = LocalSoftwareKeyboardController.current
 
     LaunchedEffect(Unit) {
-        focusRequester.requestFocus()
+        runCatching { focusRequester.requestFocus() }
         keyboardController?.show()
     }
 

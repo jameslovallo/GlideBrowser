@@ -756,9 +756,8 @@ object WebPageScripts {
             var margin = 16;
 
             if (bottomInViewport > vh - margin || topInViewport < 8) {
-              var block = rect.height > vh * 0.55 ? 'nearest' : 'center';
               if (el.scrollIntoView) {
-                el.scrollIntoView({ block: block, inline: 'nearest', behavior: 'smooth' });
+                el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
               }
               return 'scrolled';
             }

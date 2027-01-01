@@ -66,6 +66,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -380,6 +381,7 @@ class GlideWebView(context: Context) : WebView(context) {
 @Composable
 fun GlideWebViewPager(
     tabs: List<BrowserTab>,
+    activeTabId: String? = null,
     pagerState: PagerState,
     commands: List<WebCommand>,
     onConsumeCommand: (WebCommand) -> Unit,
@@ -987,10 +989,10 @@ fun GlideWebViewPager(
         }
     }
 
-    LaunchedEffect(pagerState.currentPage, suspendBackgroundWebViews, tabs) {
-        val activeTabId = tabs.getOrNull(pagerState.currentPage)?.id
+    LaunchedEffect(activeTabId, pagerState.currentPage, suspendBackgroundWebViews, tabs) {
+        val currentActiveId = activeTabId ?: tabs.getOrNull(pagerState.currentPage)?.id
         webViewPool.forEach { (tabId, wv) ->
-            if (!suspendBackgroundWebViews && tabId == activeTabId) {
+            if (!suspendBackgroundWebViews && tabId == currentActiveId) {
                 wv.onResume()
             } else {
                 wv.onPause()
@@ -1002,12 +1004,13 @@ fun GlideWebViewPager(
         state = pagerState,
         userScrollEnabled = false,
         beyondViewportPageCount = 1,
+        pageSpacing = 12.dp,
         key = { index -> tabs.getOrNull(index)?.id ?: "page_$index" },
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize().clipToBounds(),
     ) { pageIndex ->
         val tab = tabs.getOrNull(pageIndex) ?: return@HorizontalPager
 
-        Column(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize().clipToBounds()) {
             Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
@@ -1031,7 +1034,8 @@ fun GlideWebViewPager(
                             container.addView(webView)
                         }
                         val isCurrentVisiblePage =
-                            !suspendBackgroundWebViews && pageIndex == pagerState.currentPage
+                            !suspendBackgroundWebViews &&
+                                (if (activeTabId != null) tab.id == activeTabId else pageIndex == pagerState.currentPage)
                         webView.isImeOpen = isCurrentVisiblePage && isImeOpen
                         if (isCurrentVisiblePage) {
                             webView.onResume()

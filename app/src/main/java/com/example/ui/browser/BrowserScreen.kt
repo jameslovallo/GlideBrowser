@@ -6,8 +6,10 @@ import android.content.res.Configuration
 import android.graphics.Rect
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -27,12 +29,12 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material3.BottomAppBarDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -44,6 +46,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -112,27 +115,54 @@ fun BrowserScreen(
         )
 
     val hasSnappedInitialPage = remember { mutableStateOf(false) }
+    val previousTabCount = remember { mutableIntStateOf(tabs.size) }
+    val previousActiveTabId = remember { mutableStateOf(uiState.activeTabId) }
+    val tabSettleSpring = remember {
+        spring<Float>(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = 550f,
+        )
+    }
 
-    // Smoothly animate HorizontalPager whenever the active tab changes from UI actions.
-    LaunchedEffect(activeIndex, tabs.size) {
-        if (tabs.isEmpty()) return@LaunchedEffect
+    // Snap immediately when tabs are closed/removed so no inactive tab flashes past,
+    // and settle without overshoot when switching between tabs.
+    LaunchedEffect(activeIndex, tabs.size, uiState.activeTabId) {
+        if (tabs.isEmpty()) {
+            previousTabCount.intValue = 0
+            previousActiveTabId.value = uiState.activeTabId
+            return@LaunchedEffect
+        }
         val clamped = activeIndex.coerceIn(0, tabs.lastIndex)
-        if (!hasSnappedInitialPage.value) {
+        val tabWasClosed = tabs.size < previousTabCount.intValue
+        val sameTabShifted =
+            uiState.activeTabId != null &&
+                uiState.activeTabId == previousActiveTabId.value &&
+                tabs.size != previousTabCount.intValue
+
+        if (!hasSnappedInitialPage.value || tabWasClosed || sameTabShifted || tabs.size == 1) {
             hasSnappedInitialPage.value = true
             pagerState.scrollToPage(clamped)
         } else if (pagerState.currentPage != clamped || pagerState.currentPageOffsetFraction != 0f) {
             pagerState.animateScrollToPage(
                 page = clamped,
-                animationSpec = GlideMotion.spatialFastSpring(),
+                animationSpec = tabSettleSpring,
             )
         }
+        previousTabCount.intValue = tabs.size
+        previousActiveTabId.value = uiState.activeTabId
     }
 
-    val pagerProgress by remember(tabs.size) {
+    val pagerProgress by remember(tabs.size, activeIndex) {
         derivedStateOf {
-            if (tabs.isEmpty()) 0f
-            else (pagerState.currentPage + pagerState.currentPageOffsetFraction)
-                .coerceIn(0f, tabs.lastIndex.toFloat())
+            when {
+                tabs.isEmpty() -> 0f
+                tabs.size == 1 -> 0f
+                tabs.size < previousTabCount.intValue -> activeIndex.toFloat()
+                pagerState.isScrollInProgress ->
+                    (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                        .coerceIn(0f, tabs.lastIndex.toFloat())
+                else -> activeIndex.toFloat()
+            }
         }
     }
 
@@ -213,20 +243,21 @@ fun BrowserScreen(
             } else {
                 0.dp
             }
-        val animatedVideoHeight by animateDpAsState(
-            targetValue = videoHeightTarget,
-            animationSpec = GlideMotion.spatialFastSpring(),
-            label = "videoPaneHeight",
-        )
-        val animatedVideoTopInset by animateDpAsState(
-            targetValue = videoTopInsetTarget,
-            animationSpec = GlideMotion.spatialFastSpring(),
-            label = "videoPaneTopInset",
-        )
+        val animatedVideoHeight =
+            animateDpAsState(
+                targetValue = videoHeightTarget,
+                animationSpec = GlideMotion.spatialFastSpring(),
+                label = "videoPaneHeight",
+            ).value.coerceAtLeast(0.dp)
+        val animatedVideoTopInset =
+            animateDpAsState(
+                targetValue = videoTopInsetTarget,
+                animationSpec = GlideMotion.spatialFastSpring(),
+                label = "videoPaneTopInset",
+            ).value.coerceAtLeast(0.dp)
 
         val density = LocalDensity.current
         val imeInsets = WindowInsets.ime
-        val zeroInsets = remember { WindowInsets(0, 0, 0, 0) }
         val navBarBottom =
             WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val isWebImeActive = !isInPictureInPicture && uiState.activeSheet is ActiveSheet.None
@@ -234,23 +265,25 @@ fun BrowserScreen(
             remember(isWebImeActive, density, imeInsets) {
                 derivedStateOf { isWebImeActive && imeInsets.getBottom(density) > 0 }
             }
-        val targetBottomReserve =
-            if (!isInPictureInPicture && !isPageKeyboardVisible) {
+        val bottomBarInset =
+            if (!isInPictureInPicture) {
                 GlideChromeMetrics.BottomAppBarReservedHeight + navBarBottom
             } else {
                 0.dp
             }
-        val animatedBottomReserve by animateDpAsState(
-            targetValue = targetBottomReserve,
-            animationSpec = GlideMotion.spatialFastSpring(),
-            label = "bottomBarReserve",
-        )
+        val bottomBarWindowInsets = WindowInsets(bottom = bottomBarInset)
+        val viewportBottomInsets =
+            if (isWebImeActive) {
+                imeInsets.union(bottomBarWindowInsets)
+            } else {
+                bottomBarWindowInsets
+            }
 
         Column(
             modifier =
                 Modifier
                     .fillMaxSize()
-                    .windowInsetsPadding(if (isWebImeActive) imeInsets else zeroInsets)
+                    .windowInsetsPadding(viewportBottomInsets)
         ) {
             // Keep content clear of the system status bar without a dynamic color backdrop.
             if (!isInPictureInPicture) {
@@ -276,6 +309,7 @@ fun BrowserScreen(
                 if (tabs.isNotEmpty()) {
                     GlideWebViewPager(
                         tabs = tabs,
+                        activeTabId = uiState.activeTabId,
                         pagerState = pagerState,
                         commands = commands,
                         onConsumeCommand = viewModel::consumeCommand,
@@ -329,17 +363,6 @@ fun BrowserScreen(
                         onIncreaseFont = { viewModel.adjustReadingFontScale(0.1f) },
                     )
                 }
-            }
-
-            if (animatedBottomReserve > 0.dp) {
-                Spacer(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .height(animatedBottomReserve)
-                            .background(BottomAppBarDefaults.containerColor)
-                            .testTag("fixed_page_bottom_bar_space")
-                )
             }
         }
 
@@ -397,7 +420,7 @@ fun BrowserScreen(
                     favorites = uiState.favorites,
                     favoriteFolders = uiState.favoriteFolders,
                     favoriteIcons = uiState.favoriteIcons,
-                    isVisible = !isPageKeyboardVisible,
+                    isVisible = true,
                     showCapsule = activeTab != null,
                     isUrlSheetOpen = urlSheet != null,
                     isSheetOpen =
@@ -408,7 +431,7 @@ fun BrowserScreen(
                     onTabLongPress = viewModel::openUrlForTab,
                     onCapsuleDragDelta = { deltaPx, slotWidthPx ->
                         // Scrub the webpage HorizontalPager in 1:1 lockstep with the capsule slot width.
-                        if (tabs.size > 1) {
+                        if (tabs.size > 1 && !isPageKeyboardVisible) {
                             val pageStridePx =
                                 (pagerState.layoutInfo.pageSize + pagerState.layoutInfo.pageSpacing)
                                     .toFloat()
@@ -430,7 +453,7 @@ fun BrowserScreen(
                                 coroutineScope.launch {
                                     pagerState.animateScrollToPage(
                                         page = target,
-                                        animationSpec = GlideMotion.spatialFastSpring(),
+                                        animationSpec = tabSettleSpring,
                                     )
                                 }
                             }
