@@ -795,23 +795,15 @@ fun GlideWebViewPager(
                         val uri = request?.url ?: return true
                         val scheme = uri.scheme?.lowercase() ?: return true
                         if (scheme == "http" || scheme == "https") {
-                            val targetUrl = uri.toString()
-                            val isGet =
-                                request.method.isNullOrEmpty() ||
-                                    request.method.equals("GET", ignoreCase = true)
-                            if (request.isForMainFrame && isGet && view != null) {
-                                val targetHeaders = paywallHeadersForUrl(targetUrl)
-                                val glide = view as? GlideWebView
-                                val uaSpoofed =
-                                    glide != null &&
-                                        glide.defaultUserAgent.isNotEmpty() &&
-                                        glide.settings.userAgentString != glide.defaultUserAgent
-                                if ((targetHeaders.isNotEmpty() || uaSpoofed) &&
-                                    view.url != targetUrl
-                                ) {
-                                    loadUrlWithPaywallHeaders(view, targetUrl)
-                                    return true
-                                }
+                            if (request.isForMainFrame && view != null) {
+                                // Set the User-Agent before WebView starts the request, but let
+                                // WebView run the navigation so it records history normally.
+                                // Document Referer/custom headers are added in
+                                // shouldInterceptRequest instead.
+                                applyPaywallUserAgent(
+                                    view,
+                                    paywallHeadersForUrl(uri.toString()),
+                                )
                             }
                             return false
                         }
