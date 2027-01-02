@@ -56,6 +56,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
@@ -64,7 +65,6 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomAppBarDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -453,7 +453,7 @@ fun FloatingTabCapsuleDock(
                 icon =
                     when {
                         isDestructive -> Icons.Rounded.DeleteOutline
-                        showSettingsAction -> Icons.Rounded.Settings
+                        showSettingsAction -> Icons.Outlined.Settings
                         !showUrlBar -> Icons.Rounded.Add
                         trimmedUrlInput.isEmpty() -> Icons.Rounded.ContentPaste
                         isUrlInput -> Icons.Rounded.Public

@@ -172,10 +172,9 @@ fun BrowserScreen(
                 tabs.isEmpty() -> 0f
                 tabs.size == 1 -> 0f
                 tabs.size < previousTabCount.intValue -> activeIndex.toFloat()
-                pagerState.isScrollInProgress ->
+                else ->
                     (pagerState.currentPage + pagerState.currentPageOffsetFraction)
                         .coerceIn(0f, tabs.lastIndex.toFloat())
-                else -> activeIndex.toFloat()
             }
         }
     }
