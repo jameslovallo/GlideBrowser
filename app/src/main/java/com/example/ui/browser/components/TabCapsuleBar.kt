@@ -4,8 +4,10 @@ import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -25,6 +27,7 @@ import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -43,6 +46,9 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
@@ -110,13 +116,22 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
+import androidx.compose.ui.zIndex
 import com.example.R
 import com.example.data.FavoriteEntity
 import com.example.data.FavoriteFolderEntity
 import com.example.ui.browser.BrowserTab
 import com.example.ui.theme.GlideMotion
 import com.example.web.UrlUtils
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.abs
+
+private const val FolderMoveDurationMillis = 240
+private const val FolderItemsEnterDurationMillis = 220
+private const val FolderItemsExitDurationMillis = 160
+private const val FolderEntryFadeDurationMillis = 120
+private val FolderItemsSlideDistance = 28.dp
 
 private sealed interface FavoriteStripEntry {
     val key: String
@@ -289,11 +304,6 @@ fun FloatingTabCapsuleDock(
         // Floating favorites strip transitions in sync with the URL bar and Close button.
         val validFolderIds =
             remember(favoriteFolders) { favoriteFolders.mapTo(hashSetOf()) { it.id } }
-        val activeFolder =
-            remember(favoriteFolders, activeFolderId) {
-                favoriteFolders.firstOrNull { it.id == activeFolderId }
-            }
-        val stripScrollState = rememberScrollState()
         val rootFavorites =
             remember(favorites, validFolderIds) {
                 favorites.filter { it.folderId == null || it.folderId !in validFolderIds }
@@ -325,91 +335,19 @@ fun FloatingTabCapsuleDock(
                 fadeOut(GlideMotion.spatialFastSpring()) +
                     slideOutVertically(GlideMotion.spatialFastSpring()) { it / 2 },
         ) {
-            Row(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(stripScrollState)
-                        .padding(horizontal = GlideChromeMetrics.HorizontalMargin),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                // Folder pills stay in place: the active pill morphs its folder icon into a
-                // back arrow instead of being replaced by a separate back chip. In the root
-                // view, folders and top-level favorites follow their shared saved order.
-                val visibleTopLevelEntries =
-                    if (activeFolder == null) {
-                        topLevelEntries
-                    } else {
-                        favoriteFolders.map { FavoriteStripEntry.Folder(it) }
-                    }
-                visibleTopLevelEntries.forEach { entry ->
-                    when (entry) {
-                        is FavoriteStripEntry.Folder -> {
-                            val folder = entry.folder
-                            val isActive = activeFolder?.id == folder.id
-                            key(entry.key) {
-                                FolderChip(
-                                    folder = folder,
-                                    itemCount = favoritesByFolder[folder.id]?.size ?: 0,
-                                    isActive = isActive,
-                                    onClick = {
-                                        activeFolderId = if (isActive) null else folder.id
-                                    },
-                                )
-                            }
-                        }
-                        is FavoriteStripEntry.Favorite -> {
-                            val fav = entry.favorite
-                            key(entry.key) {
-                                FavoriteChip(
-                                    favorite = fav,
-                                    iconBitmap = favoriteIcons[fav.url],
-                                    onClick = { onOpenFavorite(fav) },
-                                    onRename = { favoriteToRename = fav },
-                                    onRemove = { onRemoveFavorite(fav.url) },
-                                )
-                            }
-                        }
-                    }
-                }
-                // Bookmarks slide out to the right when a folder opens or closes; the incoming
-                // set slides in from the left.
-                AnimatedContent(
-                    targetState = activeFolder,
-                    transitionSpec = {
-                        (
-                            fadeIn(GlideMotion.effectsSpring()) +
-                                slideInHorizontally(GlideMotion.spatialFastSpring()) { -it / 3 }
-                        ).togetherWith(
-                            fadeOut(GlideMotion.effectsSpring()) +
-                                slideOutHorizontally(GlideMotion.spatialFastSpring()) { it }
-                        )
-                    },
-                    label = "favoritesFolderBookmarks",
-                ) { currentFolder ->
-                    if (currentFolder == null) {
-                        Box {}
-                    } else {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            favoritesByFolder[currentFolder.id].orEmpty().forEach { fav ->
-                                key(fav.url) {
-                                    FavoriteChip(
-                                        favorite = fav,
-                                        iconBitmap = favoriteIcons[fav.url],
-                                        onClick = { onOpenFavorite(fav) },
-                                        onRename = { favoriteToRename = fav },
-                                        onRemove = { onRemoveFavorite(fav.url) },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            FavoritesStrip(
+                activeFolderId = activeFolderId,
+                topLevelEntries = topLevelEntries,
+                favoriteFolders = favoriteFolders,
+                favoritesByFolder = favoritesByFolder,
+                favoriteIcons = favoriteIcons,
+                onFolderClick = { folderId ->
+                    activeFolderId = if (activeFolderId == folderId) null else folderId
+                },
+                onOpenFavorite = onOpenFavorite,
+                onRenameFavorite = { favoriteToRename = it },
+                onRemoveFavorite = onRemoveFavorite,
+            )
         }
 
         Box(
@@ -571,6 +509,197 @@ fun FloatingTabCapsuleDock(
                 favoriteToRename = null
             },
         )
+    }
+}
+
+@Composable
+private fun FavoritesStrip(
+    activeFolderId: String?,
+    topLevelEntries: List<FavoriteStripEntry>,
+    favoriteFolders: List<FavoriteFolderEntity>,
+    favoritesByFolder: Map<String, List<FavoriteEntity>>,
+    favoriteIcons: Map<String, Bitmap>,
+    onFolderClick: (String) -> Unit,
+    onOpenFavorite: (FavoriteEntity) -> Unit,
+    onRenameFavorite: (FavoriteEntity) -> Unit,
+    onRemoveFavorite: (String) -> Unit,
+) {
+    val listState = rememberLazyListState()
+    val folderItemsSlidePx = with(LocalDensity.current) { FolderItemsSlideDistance.roundToPx() }
+    var shownFolderId by remember { mutableStateOf<String?>(null) }
+    var folderItemsShown by remember { mutableStateOf(false) }
+    var savedRootIndex by remember { mutableStateOf(0) }
+    var savedRootOffset by remember { mutableStateOf(0) }
+    var restoreRootScroll by remember { mutableStateOf(false) }
+    val activeFolder = favoriteFolders.firstOrNull { it.id == shownFolderId }
+
+    // Open in two stages: move the folder to the leading slot, then reveal its items.
+    // Close in reverse: fade the items out, then move the folder back to its root slot.
+    LaunchedEffect(activeFolderId, favoriteFolders) {
+        val targetId = activeFolderId?.takeIf { id -> favoriteFolders.any { it.id == id } }
+        if (targetId == null) {
+            if (shownFolderId == null) {
+                folderItemsShown = false
+                return@LaunchedEffect
+            }
+            if (folderItemsShown) {
+                folderItemsShown = false
+                delay(FolderItemsExitDurationMillis.toLong())
+            }
+            shownFolderId = null
+            restoreRootScroll = true
+            return@LaunchedEffect
+        }
+        if (shownFolderId == targetId) {
+            folderItemsShown = true
+            return@LaunchedEffect
+        }
+        if (shownFolderId != null) {
+            if (folderItemsShown) {
+                folderItemsShown = false
+                delay(FolderItemsExitDurationMillis.toLong())
+            }
+        } else {
+            savedRootIndex = listState.firstVisibleItemIndex
+            savedRootOffset = listState.firstVisibleItemScrollOffset
+        }
+        shownFolderId = targetId
+        launch { listState.animateScrollToItem(0) }
+        delay(FolderMoveDurationMillis.toLong())
+        if (activeFolderId == targetId) {
+            folderItemsShown = true
+        }
+    }
+
+    LaunchedEffect(shownFolderId) {
+        if (shownFolderId == null && restoreRootScroll) {
+            restoreRootScroll = false
+            listState.animateScrollToItem(savedRootIndex, savedRootOffset)
+        }
+    }
+
+    LazyRow(
+        modifier = Modifier.fillMaxWidth(),
+        state = listState,
+        contentPadding = PaddingValues(horizontal = GlideChromeMetrics.HorizontalMargin),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (activeFolder == null) {
+            items(topLevelEntries, key = { it.key }) { entry ->
+                Box(
+                    modifier =
+                        Modifier
+                            .animateItem(
+                                fadeInSpec = tween(FolderEntryFadeDurationMillis),
+                                placementSpec =
+                                    tween(
+                                        durationMillis = FolderMoveDurationMillis,
+                                        easing = FastOutSlowInEasing,
+                                    ),
+                                fadeOutSpec = tween(FolderEntryFadeDurationMillis),
+                            )
+                            .zIndex(if (entry is FavoriteStripEntry.Folder) 1f else 0f)
+                ) {
+                    when (entry) {
+                        is FavoriteStripEntry.Folder -> {
+                            val folder = entry.folder
+                            FolderChip(
+                                folder = folder,
+                                itemCount = favoritesByFolder[folder.id]?.size ?: 0,
+                                isActive = false,
+                                onClick = { onFolderClick(folder.id) },
+                            )
+                        }
+                        is FavoriteStripEntry.Favorite -> {
+                            val fav = entry.favorite
+                            FavoriteChip(
+                                favorite = fav,
+                                iconBitmap = favoriteIcons[fav.url],
+                                onClick = { onOpenFavorite(fav) },
+                                onRename = { onRenameFavorite(fav) },
+                                onRemove = { onRemoveFavorite(fav.url) },
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            item(key = "folder:${activeFolder.id}") {
+                Box(
+                    modifier =
+                        Modifier
+                            .animateItem(
+                                placementSpec =
+                                    tween(
+                                        durationMillis = FolderMoveDurationMillis,
+                                        easing = FastOutSlowInEasing,
+                                    )
+                            )
+                            .zIndex(1f)
+                ) {
+                    FolderChip(
+                        folder = activeFolder,
+                        itemCount = favoritesByFolder[activeFolder.id]?.size ?: 0,
+                        isActive = true,
+                        onClick = { onFolderClick(activeFolder.id) },
+                    )
+                }
+            }
+            item(key = "folder_items:${activeFolder.id}") {
+                AnimatedVisibility(
+                    visible = folderItemsShown,
+                    enter =
+                        fadeIn(
+                            animationSpec =
+                                tween(
+                                    durationMillis = FolderItemsEnterDurationMillis,
+                                    easing = FastOutSlowInEasing,
+                                )
+                        ) +
+                            slideInHorizontally(
+                                animationSpec =
+                                    tween(
+                                        durationMillis = FolderItemsEnterDurationMillis,
+                                        easing = FastOutSlowInEasing,
+                                    )
+                            ) { width -> -minOf(width, folderItemsSlidePx) },
+                    exit =
+                        fadeOut(
+                            animationSpec =
+                                tween(
+                                    durationMillis = FolderItemsExitDurationMillis,
+                                    easing = FastOutSlowInEasing,
+                                )
+                        ) +
+                            slideOutHorizontally(
+                                animationSpec =
+                                    tween(
+                                        durationMillis = FolderItemsExitDurationMillis,
+                                        easing = FastOutSlowInEasing,
+                                    )
+                            ) { width -> -minOf(width, folderItemsSlidePx) },
+                    label = "favoritesFolderItems",
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        favoritesByFolder[activeFolder.id].orEmpty().forEach { fav ->
+                            key(fav.url) {
+                                FavoriteChip(
+                                    favorite = fav,
+                                    iconBitmap = favoriteIcons[fav.url],
+                                    onClick = { onOpenFavorite(fav) },
+                                    onRename = { onRenameFavorite(fav) },
+                                    onRemove = { onRemoveFavorite(fav.url) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
