@@ -1,8 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item
-        android:width="66dp"
-        android:height="66dp"
-        android:drawable="@drawable/glide_icon_foreground_1798711138146"
-        android:gravity="center" />
-</layer-list>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="1024"
+    android:viewportHeight="1024">
+    <group
+        android:scaleX="1.094"
+        android:scaleY="1.094"
+        android:pivotX="512"
+        android:pivotY="512">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M724,333 C682,334 642,348 610,350 C574,350 534,350 498,350 C407,350 332,426 332,520 C332,614 407,690 498,690 C589,690 665,614 665,520 L665,487 L526,487 C503,487 484,499 484,513.5 C484,528 503,540 526,540 L588,540 C576,592 544,620 498,620 C443,620 404,576 404,520 C404,464 443,420 498,420 L548,420 C590,420 620,416 648,404 C682,390 706,367 724,333 Z" />
+    </group>
+</vector>
