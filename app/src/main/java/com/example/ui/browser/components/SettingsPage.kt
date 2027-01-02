@@ -35,24 +35,24 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.ArrowDropDown
-import androidx.compose.material.icons.rounded.Block
-import androidx.compose.material.icons.rounded.Bookmarks
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Cookie
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.FilterList
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Public
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.Timer
-import androidx.compose.material.icons.rounded.Update
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.Bookmarks
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Cookie
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.FilterList
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Timer
+import androidx.compose.material.icons.outlined.Update
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -183,7 +183,7 @@ internal fun SettingsPage(
                             modifier = Modifier.testTag("settings_back_button"),
                         ) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                                 contentDescription = stringResource(R.string.settings_back),
                                 tint = MaterialTheme.colorScheme.onSurface,
                             )
@@ -260,7 +260,7 @@ private fun PrivacyCard(
 
     SettingsCard {
         SettingsToggleRow(
-            icon = Icons.Rounded.Block,
+            icon = Icons.Outlined.Block,
             title = stringResource(R.string.settings_block_ads),
             description = stringResource(R.string.settings_block_ads_desc),
             checked = state.adBlockEnabled,
@@ -269,7 +269,7 @@ private fun PrivacyCard(
         )
         SettingsDivider()
         SettingsToggleRow(
-            icon = Icons.Rounded.Cookie,
+            icon = Icons.Outlined.Cookie,
             title = stringResource(R.string.settings_cookie_auto_accept),
             description = stringResource(R.string.settings_cookie_auto_accept_desc),
             checked = state.cookieAutoAccept,
@@ -278,7 +278,7 @@ private fun PrivacyCard(
         )
         SettingsDivider()
         SettingsActionRow(
-            icon = Icons.Rounded.DeleteOutline,
+            icon = Icons.Outlined.DeleteOutline,
             title = stringResource(R.string.settings_clear_cache),
             description = stringResource(R.string.settings_clear_cache_desc_fmt, cacheSizeText),
             actionLabel = stringResource(R.string.settings_clear_cache_action),
@@ -287,7 +287,7 @@ private fun PrivacyCard(
         )
         SettingsDivider()
         SettingsActionRow(
-            icon = Icons.Rounded.History,
+            icon = Icons.Outlined.History,
             title = stringResource(R.string.settings_clear_history),
             description = stringResource(R.string.settings_clear_history_desc),
             actionLabel = stringResource(R.string.settings_clear_cache_action),
@@ -375,7 +375,7 @@ private fun FavoritesSummaryCard(
         ) {
             Box(modifier = Modifier.size(32.dp), contentAlignment = Alignment.Center) {
                 Icon(
-                    imageVector = Icons.Rounded.Bookmarks,
+                    imageVector = Icons.Outlined.Bookmarks,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(22.dp),
@@ -394,7 +394,7 @@ private fun FavoritesSummaryCard(
                 )
             }
             Icon(
-                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(22.dp),
@@ -437,7 +437,7 @@ private fun FilterListsCard(
         ) {
             Box(modifier = Modifier.size(32.dp), contentAlignment = Alignment.Center) {
                 Icon(
-                    imageVector = Icons.Rounded.Update,
+                    imageVector = Icons.Outlined.Update,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(22.dp),
@@ -475,7 +475,7 @@ private fun FilterListsCard(
                     Text(text = stringResource(R.string.settings_updating))
                 } else {
                     Icon(
-                        imageVector = Icons.Rounded.Download,
+                        imageVector = Icons.Outlined.Download,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp),
                     )
@@ -494,7 +494,7 @@ private fun FilterListsCard(
         }
         SettingsDivider()
         SettingsToggleRow(
-            icon = Icons.Rounded.Schedule,
+            icon = Icons.Outlined.Schedule,
             title = stringResource(R.string.settings_auto_update),
             checked = state.autoUpdateEnabled,
             onCheckedChange = onAutoUpdateChange,
@@ -520,7 +520,7 @@ private fun FilterListsCard(
         ) {
             Box(modifier = Modifier.size(32.dp), contentAlignment = Alignment.Center) {
                 Icon(
-                    imageVector = Icons.Rounded.FilterList,
+                    imageVector = Icons.Outlined.FilterList,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(22.dp),
@@ -545,7 +545,7 @@ private fun FilterListsCard(
             }
             Icon(
                 imageVector =
-                    if (listsExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    if (listsExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(22.dp),
@@ -576,10 +576,10 @@ private fun FilterListsCard(
 
 private fun filterListIcon(source: FilterListSource): ImageVector =
     when {
-        source.group == FilterGroup.COOKIE -> Icons.Rounded.Cookie
-        source.id == "ublock-privacy" -> Icons.Rounded.Lock
-        source.id == "peter-lowe" -> Icons.Rounded.Public
-        else -> Icons.Rounded.FilterList
+        source.group == FilterGroup.COOKIE -> Icons.Outlined.Cookie
+        source.id == "ublock-privacy" -> Icons.Outlined.Lock
+        source.id == "peter-lowe" -> Icons.Outlined.Public
+        else -> Icons.Outlined.FilterList
     }
 
 @Composable
@@ -641,7 +641,7 @@ private fun UpdateIntervalRow(
         ) {
             Box(modifier = Modifier.size(32.dp), contentAlignment = Alignment.Center) {
                 Icon(
-                    imageVector = Icons.Rounded.Timer,
+                    imageVector = Icons.Outlined.Timer,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(22.dp),
@@ -659,7 +659,7 @@ private fun UpdateIntervalRow(
                 color = MaterialTheme.colorScheme.primary,
             )
             Icon(
-                imageVector = Icons.Rounded.ArrowDropDown,
+                imageVector = Icons.Outlined.ArrowDropDown,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(22.dp),
@@ -672,8 +672,8 @@ private fun UpdateIntervalRow(
                     leadingIcon = {
                         Icon(
                             imageVector =
-                                if (hours == intervalHours) Icons.Rounded.Check
-                                else Icons.Rounded.Timer,
+                                if (hours == intervalHours) Icons.Outlined.Check
+                                else Icons.Outlined.Timer,
                             contentDescription = null,
                         )
                     },

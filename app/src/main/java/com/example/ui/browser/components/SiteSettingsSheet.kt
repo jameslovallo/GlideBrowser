@@ -30,15 +30,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Block
-import androidx.compose.material.icons.rounded.ContentPaste
-import androidx.compose.material.icons.rounded.Cookie
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.LocationOn
-import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.Cookie
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -162,7 +162,7 @@ private fun SiteSettingsHeader(
             modifier = Modifier.testTag("site_settings_back"),
         ) {
             Icon(
-                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                 contentDescription = stringResource(R.string.site_settings_back),
                 tint = MaterialTheme.colorScheme.onSurface,
             )
@@ -228,7 +228,7 @@ private fun SiteAdBlockingCard(
     ) {
         Column(modifier = Modifier.padding(vertical = 2.dp)) {
             SiteAdBlockToggleRow(
-                icon = Icons.Rounded.Block,
+                icon = Icons.Outlined.Block,
                 title = stringResource(R.string.settings_block_ads),
                 description = stringResource(R.string.settings_block_ads_desc),
                 checked = blockAds,
@@ -240,7 +240,7 @@ private fun SiteAdBlockingCard(
                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
             )
             SiteAdBlockToggleRow(
-                icon = Icons.Rounded.Cookie,
+                icon = Icons.Outlined.Cookie,
                 title = stringResource(R.string.settings_cookie_auto_accept),
                 description = stringResource(R.string.settings_cookie_auto_accept_desc),
                 checked = cookieAutoAccept,
@@ -313,7 +313,7 @@ private fun StorageCard(onClear: () -> Unit) {
         ) {
             Box(modifier = Modifier.size(32.dp), contentAlignment = Alignment.Center) {
                 Icon(
-                    imageVector = Icons.Rounded.DeleteOutline,
+                    imageVector = Icons.Outlined.DeleteOutline,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(22.dp),
@@ -553,11 +553,11 @@ private fun Context.findOwnerActivity(): Activity? {
 
 private fun SitePermission.icon(): ImageVector =
     when (this) {
-        SitePermission.NOTIFICATIONS -> Icons.Rounded.Notifications
-        SitePermission.LOCATION -> Icons.Rounded.LocationOn
-        SitePermission.CAMERA -> Icons.Rounded.Videocam
-        SitePermission.MICROPHONE -> Icons.Rounded.Mic
-        SitePermission.CLIPBOARD -> Icons.Rounded.ContentPaste
+        SitePermission.NOTIFICATIONS -> Icons.Outlined.Notifications
+        SitePermission.LOCATION -> Icons.Outlined.LocationOn
+        SitePermission.CAMERA -> Icons.Outlined.Videocam
+        SitePermission.MICROPHONE -> Icons.Outlined.Mic
+        SitePermission.CLIPBOARD -> Icons.Outlined.ContentPaste
     }
 
 private fun SitePermission.labelRes(): Int =

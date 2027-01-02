@@ -34,22 +34,22 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
-import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.CreateNewFolder
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.DragHandle
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
+import androidx.compose.material.icons.outlined.ArrowDownward
+import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.CreateNewFolder
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.DragHandle
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -255,7 +255,7 @@ internal fun FavoritesSettingsScreen(
                     modifier = Modifier.testTag("favorites_settings_back_button"),
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                         contentDescription = stringResource(R.string.settings_back),
                         tint = MaterialTheme.colorScheme.onSurface,
                     )
@@ -277,7 +277,7 @@ internal fun FavoritesSettingsScreen(
                     modifier = Modifier.testTag("favorites_new_folder_button"),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.CreateNewFolder,
+                        imageVector = Icons.Outlined.CreateNewFolder,
                         contentDescription = stringResource(R.string.favorites_new_folder),
                         tint = MaterialTheme.colorScheme.onSurface,
                     )
@@ -297,7 +297,7 @@ internal fun FavoritesSettingsScreen(
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = Icons.Rounded.FavoriteBorder,
+                                imageVector = Icons.Outlined.FavoriteBorder,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(28.dp),
@@ -326,7 +326,7 @@ internal fun FavoritesSettingsScreen(
                         modifier = Modifier.height(48.dp).testTag("favorites_empty_new_folder_btn"),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.CreateNewFolder,
+                            imageVector = Icons.Outlined.CreateNewFolder,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp),
                         )
@@ -668,7 +668,7 @@ private fun FolderHeaderRow(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.DragHandle,
+                    imageVector = Icons.Outlined.DragHandle,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(22.dp),
@@ -683,7 +683,7 @@ private fun FolderHeaderRow(
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector =
-                        if (isExpanded) Icons.Rounded.FolderOpen else Icons.Rounded.Folder,
+                        if (isExpanded) Icons.Outlined.FolderOpen else Icons.Outlined.Folder,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSecondaryContainer,
                     modifier = Modifier.size(18.dp),
@@ -706,7 +706,7 @@ private fun FolderHeaderRow(
             modifier = Modifier.padding(horizontal = 4.dp),
         )
         Icon(
-            imageVector = if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+            imageVector = if (isExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(20.dp),
@@ -717,7 +717,7 @@ private fun FolderHeaderRow(
                 modifier = Modifier.testTag("folder_menu_${folder.id}"),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.MoreVert,
+                    imageVector = Icons.Outlined.MoreVert,
                     contentDescription = stringResource(R.string.favorites_more_options),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -725,7 +725,7 @@ private fun FolderHeaderRow(
             DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
                 DropdownMenuItem(
                     text = { Text(stringResource(R.string.favorites_rename_folder)) },
-                    leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                    leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
                     onClick = {
                         menuExpanded = false
                         onRename()
@@ -735,7 +735,7 @@ private fun FolderHeaderRow(
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.favorites_move_up)) },
                         leadingIcon = {
-                            Icon(Icons.Rounded.ArrowUpward, contentDescription = null)
+                            Icon(Icons.Outlined.ArrowUpward, contentDescription = null)
                         },
                         onClick = {
                             menuExpanded = false
@@ -747,7 +747,7 @@ private fun FolderHeaderRow(
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.favorites_move_down)) },
                         leadingIcon = {
-                            Icon(Icons.Rounded.ArrowDownward, contentDescription = null)
+                            Icon(Icons.Outlined.ArrowDownward, contentDescription = null)
                         },
                         onClick = {
                             menuExpanded = false
@@ -758,7 +758,7 @@ private fun FolderHeaderRow(
                 DropdownMenuItem(
                     text = { Text(stringResource(R.string.favorites_delete_folder)) },
                     leadingIcon = {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = null)
+                        Icon(Icons.Outlined.DeleteOutline, contentDescription = null)
                     },
                     onClick = {
                         menuExpanded = false
@@ -952,7 +952,7 @@ private fun FavoriteOrganizerRow(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.DragHandle,
+                    imageVector = Icons.Outlined.DragHandle,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(20.dp),
@@ -996,7 +996,7 @@ private fun FavoriteOrganizerRow(
                 modifier = Modifier.testTag("favorite_manage_menu_${favorite.id}"),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.MoreVert,
+                    imageVector = Icons.Outlined.MoreVert,
                     contentDescription = stringResource(R.string.favorites_more_options),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1004,7 +1004,7 @@ private fun FavoriteOrganizerRow(
             DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
                 DropdownMenuItem(
                     text = { Text(stringResource(R.string.action_rename)) },
-                    leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                    leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
                     onClick = {
                         menuExpanded = false
                         onRename()
@@ -1014,7 +1014,7 @@ private fun FavoriteOrganizerRow(
                     text = { Text(stringResource(R.string.favorites_move_to_folder)) },
                     leadingIcon = {
                         Icon(
-                            Icons.AutoMirrored.Rounded.DriveFileMove,
+                            Icons.AutoMirrored.Outlined.DriveFileMove,
                             contentDescription = null,
                         )
                     },
@@ -1027,7 +1027,7 @@ private fun FavoriteOrganizerRow(
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.favorites_move_up)) },
                         leadingIcon = {
-                            Icon(Icons.Rounded.ArrowUpward, contentDescription = null)
+                            Icon(Icons.Outlined.ArrowUpward, contentDescription = null)
                         },
                         onClick = {
                             menuExpanded = false
@@ -1039,7 +1039,7 @@ private fun FavoriteOrganizerRow(
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.favorites_move_down)) },
                         leadingIcon = {
-                            Icon(Icons.Rounded.ArrowDownward, contentDescription = null)
+                            Icon(Icons.Outlined.ArrowDownward, contentDescription = null)
                         },
                         onClick = {
                             menuExpanded = false
@@ -1050,7 +1050,7 @@ private fun FavoriteOrganizerRow(
                 DropdownMenuItem(
                     text = { Text(stringResource(R.string.action_remove)) },
                     leadingIcon = {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = null)
+                        Icon(Icons.Outlined.DeleteOutline, contentDescription = null)
                     },
                     onClick = {
                         menuExpanded = false
@@ -1112,7 +1112,7 @@ private fun MoveFavoriteToFolderDialog(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.CreateNewFolder,
+                        imageVector = Icons.Outlined.CreateNewFolder,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(22.dp),
@@ -1155,7 +1155,7 @@ private fun FolderPickerOptionRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Icon(
-            imageVector = if (isFolder) Icons.Rounded.Folder else Icons.Rounded.FavoriteBorder,
+            imageVector = if (isFolder) Icons.Outlined.Folder else Icons.Outlined.FavoriteBorder,
             contentDescription = null,
             tint =
                 if (selected) MaterialTheme.colorScheme.primary
@@ -1177,7 +1177,7 @@ private fun FolderPickerOptionRow(
         )
         if (selected) {
             Icon(
-                imageVector = Icons.Rounded.Check,
+                imageVector = Icons.Outlined.Check,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(20.dp),
@@ -1235,7 +1235,7 @@ private fun FolderNameDialog(
                                 modifier = Modifier.testTag("folder_name_clear_button"),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Close,
+                                    imageVector = Icons.Outlined.Close,
                                     contentDescription = stringResource(R.string.action_clear_name),
                                 )
                             }
