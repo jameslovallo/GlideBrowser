@@ -35,6 +35,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
+import java.net.URI
 import java.util.UUID
 import kotlin.math.abs
 
@@ -1093,10 +1094,20 @@ class BrowserViewModel(
             var streamKind: MediaStreamKind? = null
             var streamHeaders: Map<String, String> = emptyMap()
 
+            val includePageOrigin = isPornhubPage(pageUrl)
             if (directUrl != null) {
                 streamUrl = directUrl
                 streamKind = MediaStreamDetector.classifyUrl(directUrl)
-                streamHeaders = buildStreamHeaders(emptyMap(), directUrl, pageUrl, userAgent)
+                val capturedHeaders =
+                    sniffed.lastOrNull { it.url == directUrl }?.requestHeaders.orEmpty()
+                streamHeaders =
+                    buildStreamHeaders(
+                        capturedHeaders,
+                        directUrl,
+                        pageUrl,
+                        userAgent,
+                        includePageOrigin = includePageOrigin,
+                    )
             } else {
                 val jsCandidates =
                     resourceUrls.mapNotNull { url ->
@@ -1114,7 +1125,13 @@ class BrowserViewModel(
                     streamUrl = best.url
                     streamKind = best.kind
                     streamHeaders =
-                        buildStreamHeaders(best.requestHeaders, best.url, pageUrl, userAgent)
+                        buildStreamHeaders(
+                            best.requestHeaders,
+                            best.url,
+                            pageUrl,
+                            userAgent,
+                            includePageOrigin = includePageOrigin,
+                        )
                 }
             }
 
@@ -1202,11 +1219,15 @@ class BrowserViewModel(
         streamUrl: String,
         pageUrl: String,
         userAgent: String?,
+        includePageOrigin: Boolean = false,
     ): Map<String, String> {
         val headers = LinkedHashMap(MediaStreamDetector.sanitizeHeaders(baseHeaders))
         fun hasHeader(name: String) = headers.keys.any { it.equals(name, ignoreCase = true) }
         if (!hasHeader("Referer")) {
             headers["Referer"] = pageUrl
+        }
+        if (!hasHeader("Origin") && includePageOrigin) {
+            UrlUtils.extractOrigin(pageUrl)?.let { headers["Origin"] = it }
         }
         if (!hasHeader("User-Agent") && !userAgent.isNullOrBlank()) {
             headers["User-Agent"] = userAgent
@@ -1218,6 +1239,14 @@ class BrowserViewModel(
             }
         }
         return headers
+    }
+
+    private fun isPornhubPage(url: String): Boolean {
+        val host = runCatching { URI(url).host }.getOrNull()?.lowercase() ?: return false
+        return host == "pornhub.com" ||
+            host.endsWith(".pornhub.com") ||
+            host == "pornhub.org" ||
+            host.endsWith(".pornhub.org")
     }
 
     fun closeDockedVideo() {
