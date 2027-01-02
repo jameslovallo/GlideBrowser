@@ -118,6 +118,21 @@ import com.example.ui.theme.GlideMotion
 import com.example.web.UrlUtils
 import kotlin.math.abs
 
+private sealed interface FavoriteStripEntry {
+    val key: String
+    val position: Int
+
+    data class Folder(val folder: FavoriteFolderEntity) : FavoriteStripEntry {
+        override val key: String = "folder:${folder.id}"
+        override val position: Int get() = folder.position
+    }
+
+    data class Favorite(val favorite: FavoriteEntity) : FavoriteStripEntry {
+        override val key: String = "favorite:${favorite.id}"
+        override val position: Int get() = favorite.position
+    }
+}
+
 object GlideChromeMetrics {
     val CapsuleHeight = 56.dp
     val CapsuleInnerPadding = 4.dp
@@ -268,19 +283,7 @@ fun FloatingTabCapsuleDock(
         contentAlignment = Alignment.BottomCenter,
     ) {
         Column(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 600.dp)
-                    .then(
-                        if (showUrlBar) {
-                            Modifier.windowInsetsPadding(
-                                WindowInsets.navigationBars.union(WindowInsets.ime)
-                            )
-                        } else {
-                            Modifier
-                        }
-                    ),
+            modifier = Modifier.fillMaxWidth().widthIn(max = 600.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
         // Floating favorites strip transitions in sync with the URL bar and Close button.
@@ -298,6 +301,17 @@ fun FloatingTabCapsuleDock(
         val favoritesByFolder =
             remember(favorites, validFolderIds) {
                 favorites.filter { it.folderId in validFolderIds }.groupBy { it.folderId.orEmpty() }
+            }
+        // Folders and top-level favorites share one order, as in the favorites settings page.
+        val topLevelEntries =
+            remember(favoriteFolders, rootFavorites) {
+                (
+                    favoriteFolders.map { FavoriteStripEntry.Folder(it) } +
+                        rootFavorites.map { FavoriteStripEntry.Favorite(it) }
+                ).sortedWith(
+                    compareBy<FavoriteStripEntry> { it.position }
+                        .thenBy { if (it is FavoriteStripEntry.Folder) 0 else 1 }
+                )
             }
         val showFavoritesStrip =
             showUrlBar && (favorites.isNotEmpty() || favoriteFolders.isNotEmpty())
@@ -321,15 +335,43 @@ fun FloatingTabCapsuleDock(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 // Folder pills stay in place: the active pill morphs its folder icon into a
-                // back arrow instead of being replaced by a separate back chip.
-                favoriteFolders.forEach { folder ->
-                    val isActive = activeFolder?.id == folder.id
-                    FolderChip(
-                        folder = folder,
-                        itemCount = favoritesByFolder[folder.id]?.size ?: 0,
-                        isActive = isActive,
-                        onClick = { activeFolderId = if (isActive) null else folder.id },
-                    )
+                // back arrow instead of being replaced by a separate back chip. In the root
+                // view, folders and top-level favorites follow their shared saved order.
+                val visibleTopLevelEntries =
+                    if (activeFolder == null) {
+                        topLevelEntries
+                    } else {
+                        favoriteFolders.map { FavoriteStripEntry.Folder(it) }
+                    }
+                visibleTopLevelEntries.forEach { entry ->
+                    when (entry) {
+                        is FavoriteStripEntry.Folder -> {
+                            val folder = entry.folder
+                            val isActive = activeFolder?.id == folder.id
+                            key(entry.key) {
+                                FolderChip(
+                                    folder = folder,
+                                    itemCount = favoritesByFolder[folder.id]?.size ?: 0,
+                                    isActive = isActive,
+                                    onClick = {
+                                        activeFolderId = if (isActive) null else folder.id
+                                    },
+                                )
+                            }
+                        }
+                        is FavoriteStripEntry.Favorite -> {
+                            val fav = entry.favorite
+                            key(entry.key) {
+                                FavoriteChip(
+                                    favorite = fav,
+                                    iconBitmap = favoriteIcons[fav.url],
+                                    onClick = { onOpenFavorite(fav) },
+                                    onRename = { favoriteToRename = fav },
+                                    onRemove = { onRemoveFavorite(fav.url) },
+                                )
+                            }
+                        }
+                    }
                 }
                 // Bookmarks slide out to the right when a folder opens or closes; the incoming
                 // set slides in from the left.
@@ -346,25 +388,23 @@ fun FloatingTabCapsuleDock(
                     },
                     label = "favoritesFolderBookmarks",
                 ) { currentFolder ->
-                    val folderFavorites =
-                        if (currentFolder == null) {
-                            rootFavorites
-                        } else {
-                            favoritesByFolder[currentFolder.id].orEmpty()
-                        }
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        folderFavorites.forEach { fav ->
-                            key(fav.url) {
-                                FavoriteChip(
-                                    favorite = fav,
-                                    iconBitmap = favoriteIcons[fav.url],
-                                    onClick = { onOpenFavorite(fav) },
-                                    onRename = { favoriteToRename = fav },
-                                    onRemove = { onRemoveFavorite(fav.url) },
-                                )
+                    if (currentFolder == null) {
+                        Box {}
+                    } else {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            favoritesByFolder[currentFolder.id].orEmpty().forEach { fav ->
+                                key(fav.url) {
+                                    FavoriteChip(
+                                        favorite = fav,
+                                        iconBitmap = favoriteIcons[fav.url],
+                                        onClick = { onOpenFavorite(fav) },
+                                        onRename = { favoriteToRename = fav },
+                                        onRemove = { onRemoveFavorite(fav.url) },
+                                    )
+                                }
                             }
                         }
                     }
@@ -377,9 +417,12 @@ fun FloatingTabCapsuleDock(
                 Modifier
                     .fillMaxWidth()
                     .background(toolbarBgColor)
-                    .then(
-                        if (showUrlBar) Modifier
-                        else Modifier.windowInsetsPadding(WindowInsets.navigationBars)
+                    .windowInsetsPadding(
+                        if (showUrlBar) {
+                            WindowInsets.navigationBars.union(WindowInsets.ime)
+                        } else {
+                            WindowInsets.navigationBars
+                        }
                     )
         ) {
             if (dividerAlpha > 0.01f) {
@@ -1142,7 +1185,7 @@ private fun DockActionButton(
     val containerColor by animateColorAsState(
         targetValue =
             when {
-                destructive -> MaterialTheme.colorScheme.errorContainer
+                destructive -> MaterialTheme.colorScheme.error
                 isUrlMode -> MaterialTheme.colorScheme.secondaryContainer
                 else -> MaterialTheme.colorScheme.primaryContainer
             },
@@ -1152,7 +1195,7 @@ private fun DockActionButton(
     val iconColor by animateColorAsState(
         targetValue =
             when {
-                destructive -> MaterialTheme.colorScheme.error
+                destructive -> MaterialTheme.colorScheme.onError
                 isUrlMode -> MaterialTheme.colorScheme.onSecondaryContainer
                 else -> MaterialTheme.colorScheme.onPrimaryContainer
             },
