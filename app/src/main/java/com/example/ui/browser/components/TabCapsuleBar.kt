@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -98,6 +99,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -124,7 +127,6 @@ import com.example.ui.browser.BrowserTab
 import com.example.ui.theme.GlideMotion
 import com.example.web.UrlUtils
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 private const val FolderMoveDurationMillis = 240
@@ -524,13 +526,22 @@ private fun FavoritesStrip(
     onRenameFavorite: (FavoriteEntity) -> Unit,
     onRemoveFavorite: (String) -> Unit,
 ) {
-    val listState = rememberLazyListState()
-    val folderItemsSlidePx = with(LocalDensity.current) { FolderItemsSlideDistance.roundToPx() }
+    val rootListState = rememberLazyListState()
+    val folderListState = rememberLazyListState()
+    val density = LocalDensity.current
+    val folderItemsSlidePx = with(density) { FolderItemsSlideDistance.roundToPx() }
+    val leadingPaddingPx = with(density) { GlideChromeMetrics.HorizontalMargin.toPx() }
+    val stripLeftX = remember { floatArrayOf(0f) }
+    val folderRootX = remember { mutableMapOf<String, Float>() }
     var shownFolderId by remember { mutableStateOf<String?>(null) }
     var folderItemsShown by remember { mutableStateOf(false) }
-    var savedRootIndex by remember { mutableStateOf(0) }
-    var savedRootOffset by remember { mutableStateOf(0) }
-    var restoreRootScroll by remember { mutableStateOf(false) }
+    var returningFolderId by remember { mutableStateOf<String?>(null) }
+    var savedRootFolderX by remember { mutableStateOf(0f) }
+    var savedLeadingX by remember { mutableStateOf(0f) }
+    // Drives the folder chip move: from its root slot to the leading slot on open, and back
+    // to its root slot on close. Keeping this explicit avoids a jump when the list content
+    // swaps between the root view and the folder view.
+    val folderMove = remember { Animatable(0f) }
     val activeFolder = favoriteFolders.firstOrNull { it.id == shownFolderId }
 
     // Open in two stages: move the folder to the leading slot, then reveal its items.
@@ -538,7 +549,8 @@ private fun FavoritesStrip(
     LaunchedEffect(activeFolderId, favoriteFolders) {
         val targetId = activeFolderId?.takeIf { id -> favoriteFolders.any { it.id == id } }
         if (targetId == null) {
-            if (shownFolderId == null) {
+            val closingId = shownFolderId
+            if (closingId == null) {
                 folderItemsShown = false
                 return@LaunchedEffect
             }
@@ -546,8 +558,18 @@ private fun FavoritesStrip(
                 folderItemsShown = false
                 delay(FolderItemsExitDurationMillis.toLong())
             }
+            returningFolderId = closingId
+            folderMove.snapTo(savedLeadingX - savedRootFolderX)
             shownFolderId = null
-            restoreRootScroll = true
+            folderMove.animateTo(
+                targetValue = 0f,
+                animationSpec =
+                    tween(
+                        durationMillis = FolderMoveDurationMillis,
+                        easing = FastOutSlowInEasing,
+                    ),
+            )
+            returningFolderId = null
             return@LaunchedEffect
         }
         if (shownFolderId == targetId) {
@@ -559,27 +581,39 @@ private fun FavoritesStrip(
                 folderItemsShown = false
                 delay(FolderItemsExitDurationMillis.toLong())
             }
-        } else {
-            savedRootIndex = listState.firstVisibleItemIndex
-            savedRootOffset = listState.firstVisibleItemScrollOffset
+            folderMove.snapTo(0f)
+            shownFolderId = targetId
+            delay(FolderMoveDurationMillis.toLong())
+            if (activeFolderId == targetId) {
+                folderItemsShown = true
+            }
+            return@LaunchedEffect
         }
+        savedLeadingX = stripLeftX[0] + leadingPaddingPx
+        savedRootFolderX = folderRootX[targetId] ?: savedLeadingX
+        folderMove.snapTo(savedRootFolderX - savedLeadingX)
+        folderListState.requestScrollToItem(0)
         shownFolderId = targetId
-        launch { listState.animateScrollToItem(0) }
-        delay(FolderMoveDurationMillis.toLong())
+        folderMove.animateTo(
+            targetValue = 0f,
+            animationSpec =
+                tween(
+                    durationMillis = FolderMoveDurationMillis,
+                    easing = FastOutSlowInEasing,
+                ),
+        )
         if (activeFolderId == targetId) {
             folderItemsShown = true
         }
     }
 
-    LaunchedEffect(shownFolderId) {
-        if (shownFolderId == null && restoreRootScroll) {
-            restoreRootScroll = false
-            listState.animateScrollToItem(savedRootIndex, savedRootOffset)
-        }
-    }
+    val listState = if (activeFolder == null) rootListState else folderListState
 
     LazyRow(
-        modifier = Modifier.fillMaxWidth(),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .onGloballyPositioned { coords -> stripLeftX[0] = coords.positionInRoot().x },
         state = listState,
         contentPadding = PaddingValues(horizontal = GlideChromeMetrics.HorizontalMargin),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -587,6 +621,8 @@ private fun FavoritesStrip(
     ) {
         if (activeFolder == null) {
             items(topLevelEntries, key = { it.key }) { entry ->
+                val folderId = (entry as? FavoriteStripEntry.Folder)?.folder?.id
+                val isReturning = folderId != null && folderId == returningFolderId
                 Box(
                     modifier =
                         Modifier
@@ -599,7 +635,19 @@ private fun FavoritesStrip(
                                     ),
                                 fadeOutSpec = tween(FolderEntryFadeDurationMillis),
                             )
-                            .zIndex(if (entry is FavoriteStripEntry.Folder) 1f else 0f)
+                            .zIndex(if (folderId != null) 1f else 0f)
+                            .then(
+                                if (folderId != null) {
+                                    Modifier.onGloballyPositioned { coords ->
+                                        folderRootX[folderId] = coords.positionInRoot().x
+                                    }
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .graphicsLayer {
+                                translationX = if (isReturning) folderMove.value else 0f
+                            }
                 ) {
                     when (entry) {
                         is FavoriteStripEntry.Folder -> {
@@ -629,14 +677,8 @@ private fun FavoritesStrip(
                 Box(
                     modifier =
                         Modifier
-                            .animateItem(
-                                placementSpec =
-                                    tween(
-                                        durationMillis = FolderMoveDurationMillis,
-                                        easing = FastOutSlowInEasing,
-                                    )
-                            )
                             .zIndex(1f)
+                            .graphicsLayer { translationX = folderMove.value }
                 ) {
                     FolderChip(
                         folder = activeFolder,
