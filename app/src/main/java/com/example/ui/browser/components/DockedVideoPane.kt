@@ -7,13 +7,10 @@ import android.widget.FrameLayout
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
@@ -114,7 +111,6 @@ fun DockedVideoPane(
                                 colors = listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent)
                             )
                         )
-                        .windowInsetsPadding(WindowInsets.statusBars)
                         .padding(horizontal = 10.dp, vertical = 8.dp),
             ) {
                 // Media3 Cast button: opens the device picker and transfers playback to a
