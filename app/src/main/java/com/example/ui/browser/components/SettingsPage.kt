@@ -48,8 +48,6 @@ import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Update
@@ -83,8 +81,6 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.adblock.AdBlockUiState
 import com.example.adblock.DEFAULT_FILTER_SOURCES
-import com.example.adblock.FilterGroup
-import com.example.adblock.FilterListSource
 import com.example.data.FavoriteEntity
 import com.example.data.FavoriteFolderEntity
 import com.example.data.TopLevelFavoriteItem
@@ -560,7 +556,6 @@ private fun FilterListsCard(
                 for (source in DEFAULT_FILTER_SOURCES) {
                     SettingsDivider()
                     FilterListToggleRow(
-                        icon = filterListIcon(source),
                         title = source.title,
                         checked = source.id in state.enabledFilterListIds,
                         onCheckedChange = { enabled ->
@@ -574,17 +569,8 @@ private fun FilterListsCard(
     }
 }
 
-private fun filterListIcon(source: FilterListSource): ImageVector =
-    when {
-        source.group == FilterGroup.COOKIE -> Icons.Outlined.Cookie
-        source.id == "ublock-privacy" -> Icons.Outlined.Lock
-        source.id == "peter-lowe" -> Icons.Outlined.Public
-        else -> Icons.Outlined.FilterList
-    }
-
 @Composable
 private fun FilterListToggleRow(
-    icon: ImageVector,
     title: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
@@ -604,14 +590,6 @@ private fun FilterListToggleRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Box(modifier = Modifier.size(32.dp), contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(22.dp),
-            )
-        }
         Text(
             text = title,
             style = MaterialTheme.typography.bodyLarge,
