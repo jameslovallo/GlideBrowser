@@ -78,10 +78,36 @@ class AdBlockSnapshot internal constructor(
 
     internal fun paywallScriptFor(
         pageUrl: String?,
+        runtimeForLocale: ((String) -> String)? = null,
+        bridgeNonce: String? = null,
         paywallBypass: Boolean = paywallBypassEnabled,
     ): String? {
         if (!paywallBypass || pageUrl.isNullOrBlank()) return null
-        return paywallEngine.pageScript(pageUrl)
+        return paywallEngine.pageScript(pageUrl, runtimeForLocale, bridgeNonce)
+    }
+
+    internal fun paywallHeadersFor(
+        requestUrl: String?,
+        paywallBypass: Boolean = paywallBypassEnabled,
+    ): Map<String, String> {
+        if (!paywallBypass || requestUrl.isNullOrBlank()) return emptyMap()
+        return paywallEngine.headersForRequest(requestUrl)
+    }
+
+    internal fun paywallShouldStripCookies(
+        pageUrl: String?,
+        paywallBypass: Boolean = paywallBypassEnabled,
+    ): Boolean {
+        if (!paywallBypass || pageUrl.isNullOrBlank()) return false
+        return paywallEngine.shouldStripRequestCookies(pageUrl)
+    }
+
+    internal fun paywallShouldBlockInlineScripts(
+        pageUrl: String?,
+        paywallBypass: Boolean = paywallBypassEnabled,
+    ): Boolean {
+        if (!paywallBypass || pageUrl.isNullOrBlank()) return false
+        return paywallEngine.shouldBlockInlineScripts(pageUrl)
     }
 
     internal fun paywallCookiePolicyFor(

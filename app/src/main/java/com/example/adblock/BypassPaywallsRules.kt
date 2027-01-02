@@ -1,6 +1,7 @@
 package com.example.adblock
 
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ThreadLocalRandom
 import java.util.regex.Pattern
 
 /**
@@ -34,9 +35,34 @@ internal data class PaywallCookiePolicy(
     }
 }
 
+internal data class PaywallHeaderRule(
+    val domain: String,
+    val userAgent: String?,
+    val referer: String?,
+    val customHeaders: Map<String, String>,
+    val googlebot: Boolean,
+    val randomIpMode: String?,
+    val filterPattern: Pattern?,
+    val filterSource: String?,
+    val filterFlags: String?,
+) {
+    val hasModifiers: Boolean
+        get() =
+            userAgent != null ||
+                referer != null ||
+                customHeaders.isNotEmpty() ||
+                googlebot ||
+                randomIpMode != null
+}
+
 internal data class PaywallDomainRule(
     val siteName: String,
+    val domain: String = "",
     val blockRegexes: List<Pattern>,
+    val blockJsInline: Pattern? = null,
+    val headers: PaywallHeaderRule? = null,
+    val allowCookies: Boolean = true,
+    val bpcData: Map<String, Any?> = emptyMap(),
     val csCode: Any?,
     val initialCss: String,
     val ampRedirect: String?,
@@ -51,7 +77,8 @@ internal data class PaywallDomainRule(
                 !ampRedirect.isNullOrBlank() ||
                 ampUnhide ||
                 clearLocalStorage ||
-                !cookiePolicy.isEmpty
+                !cookiePolicy.isEmpty ||
+                headers?.hasModifiers == true
 }
 
 internal data class PaywallGeneralRule(
@@ -122,15 +149,60 @@ internal class BypassPaywallsEngine internal constructor(
         }
     }
 
-    fun pageScript(pageUrl: String?): String? {
+    fun headersForRequest(requestUrl: String): Map<String, String> {
+        if (requestUrl.isBlank()) return emptyMap()
+        val rule = findRule(hostOfUrl(requestUrl)) ?: return emptyMap()
+        val headerRule = rule.headers ?: return emptyMap()
+        if (!headerRule.hasModifiers) return emptyMap()
+        if (headerRule.filterPattern != null &&
+            !headerRule.filterPattern.matcher(requestUrl).find()
+        ) {
+            return emptyMap()
+        }
+        val out = LinkedHashMap<String, String>()
+        headerRule.userAgent?.let { out["User-Agent"] = it }
+        headerRule.referer?.let { out["Referer"] = it }
+        for ((name, value) in headerRule.customHeaders) out[name] = value
+        if (headerRule.googlebot) {
+            out["X-Forwarded-For"] = GOOGLEBOT_IP
+        } else {
+            headerRule.randomIpMode?.let { out["X-Forwarded-For"] = randomIp(it) }
+        }
+        return out
+    }
+
+    fun shouldStripRequestCookies(pageUrl: String?): Boolean {
+        if (pageUrl.isNullOrBlank()) return false
+        return findRule(hostOfUrl(pageUrl))?.allowCookies == false
+    }
+
+    fun shouldBlockInlineScripts(pageUrl: String?): Boolean {
+        if (pageUrl.isNullOrBlank()) return false
+        val rule = findRule(hostOfUrl(pageUrl)) ?: return false
+        val pattern = rule.blockJsInline ?: return false
+        return pattern.matcher(pageUrl).find()
+    }
+
+    fun pageScript(
+        pageUrl: String?,
+        runtimeForLocale: ((String) -> String)? = null,
+        bridgeNonce: String? = null,
+    ): String? {
         if (pageUrl.isNullOrBlank()) return null
         val key = pageUrl.substringBefore('#')
-        pageScriptCache[key]?.let { return it.ifEmpty { null } }
+        val cacheKey = (bridgeNonce ?: "") + "|" + key
+        pageScriptCache[cacheKey]?.let { return it.ifEmpty { null } }
         val rule = findRule(hostOfUrl(key))
         val script =
-            if (rule != null && rule.hasScript) PaywallBypassScript.build(rule) else null
-        if (pageScriptCache.size > 64) pageScriptCache.clear()
-        pageScriptCache[key] = script ?: ""
+            if (rule != null) {
+                val locale = BypassPaywallsScripts.localeFor(key)
+                val runtime = runtimeForLocale?.invoke(locale).orEmpty()
+                PaywallBypassScript.build(rule, key, runtime, bridgeNonce)
+            } else {
+                null
+            }
+        if (pageScriptCache.size > 24) pageScriptCache.clear()
+        pageScriptCache[cacheKey] = script ?: ""
         return script
     }
 
@@ -162,6 +234,44 @@ internal class BypassPaywallsEngine internal constructor(
     }
 
     companion object {
+        private val GOOGLEBOT_MOBILE =
+            "Chrome/150.0.0.0 Mobile Safari/537.36 (compatible ; Googlebot/2.1 ; +http://www.google.com/bot.html)"
+        private val BINGBOT_MOBILE =
+            "Chrome/150.0.0.0 Mobile Safari/537.36 (compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm)"
+        private const val FACEBOOKBOT =
+            "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)"
+        private const val GOOGLE_REFERER = "https://www.google.com/"
+        private const val FACEBOOK_REFERER = "https://www.facebook.com/"
+        private const val TWITTER_REFERER = "https://t.co/"
+        private const val GOOGLEBOT_IP = "66.249.66.1"
+
+        internal fun resolveUserAgent(raw: Any?): String? =
+            when ((raw as? String)?.trim()?.lowercase()) {
+                "googlebot" -> GOOGLEBOT_MOBILE
+                "bingbot" -> BINGBOT_MOBILE
+                "facebookbot" -> FACEBOOKBOT
+                else -> null
+            }
+
+        internal fun resolveReferer(raw: Any?): String? =
+            when ((raw as? String)?.trim()?.lowercase()) {
+                "google" -> GOOGLE_REFERER
+                "facebook" -> FACEBOOK_REFERER
+                "twitter" -> TWITTER_REFERER
+                else -> (raw as? String)?.trim()?.takeIf { it.isNotEmpty() }
+            }
+
+        internal fun randomIp(mode: String?): String {
+            val random = ThreadLocalRandom.current()
+            val first =
+                when (mode) {
+                    "eu" -> 185
+                    "private_lan" -> 10
+                    else -> random.nextInt(224)
+                }
+            return "$first.${random.nextInt(255) + 1}.${random.nextInt(255) + 1}.${random.nextInt(255) + 1}"
+        }
+
         val EMPTY =
             BypassPaywallsEngine(
                 domainRules = emptyMap(),
@@ -404,9 +514,84 @@ internal object BypassPaywallsCompiler {
         val csCode = sanitizeCsCode(rule["cs_code"])
         val ampRedirect =
             (rule["amp_redirect"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+
+        val allowCookies = truthy(rule["allow_cookies"])
+        val blockJsInline = compileBpcRegex(rule["block_js_inline"], domain)
+        val filterInfo = compileBpcRegexInfo(rule["headers_filter"], domain)
+        val uaMode = (rule["useragent"] as? String)?.trim()?.lowercase()
+        val googlebot = uaMode == "googlebot"
+        val userAgent =
+            if (uaMode == "googlebot" || uaMode == "bingbot" || uaMode == "facebookbot") {
+                BypassPaywallsEngine.resolveUserAgent(uaMode)
+            } else {
+                (rule["useragent_custom"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+            }
+        val referer =
+            if (googlebot) {
+                "https://www.google.com/"
+            } else {
+                BypassPaywallsEngine.resolveReferer(rule["referer"])
+                    ?: (rule["referer_custom"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+            }
+        val customHeaders = LinkedHashMap<String, String>()
+        (rule["headers_custom"] as? Map<*, *>)?.forEach { (key, value) ->
+            val name = key?.toString()?.trim().orEmpty()
+            if (name.isNotEmpty() && value != null) customHeaders[name] = value.toString()
+        }
+        val randomIpMode =
+            (rule["random_ip"] as? String)?.trim()?.takeIf {
+                it.isNotEmpty() && it != "0" && !it.equals("false", true)
+            }
+        val headerRule =
+            if (
+                userAgent != null ||
+                    referer != null ||
+                    customHeaders.isNotEmpty() ||
+                    randomIpMode != null ||
+                    googlebot
+            ) {
+                PaywallHeaderRule(
+                    domain = domain,
+                    userAgent = userAgent,
+                    referer = referer,
+                    customHeaders = customHeaders,
+                    googlebot = googlebot,
+                    randomIpMode = randomIpMode,
+                    filterPattern = filterInfo?.pattern,
+                    filterSource = filterInfo?.source,
+                    filterFlags = filterInfo?.flags,
+                )
+            } else {
+                null
+            }
+
+        val bpcData = LinkedHashMap<String, Any?>()
+        if (truthy(rule["cs_block"])) bpcData["cs_block"] = 1
+        fun putBpcData(key: String, raw: Any?) {
+            if (raw == null) return
+            val value = sanitizeValue(raw) ?: return
+            if (value is String && value.isEmpty()) return
+            if (value is Map<*, *> && value.isEmpty()) return
+            if (value is List<*> && value.isEmpty()) return
+            bpcData[key] = value
+        }
+        putBpcData("cs_param", rule["cs_param"])
+        for (key in BPC_CUSTOM_DATA_KEYS) putBpcData(key, rule[key])
+        val addExtCss = (rule["add_ext_link"] as? String)?.trim()
+        val addExtType = (rule["add_ext_link_type"] as? String)?.trim()
+        if (!addExtCss.isNullOrEmpty() && !addExtType.isNullOrEmpty()) {
+            bpcData["add_ext_link"] =
+                linkedMapOf("css" to addExtCss, "type" to addExtType)
+        }
+
         return PaywallDomainRule(
             siteName = siteName,
+            domain = domain,
             blockRegexes = blockRegexes,
+            blockJsInline = blockJsInline,
+            headers = headerRule,
+            allowCookies = allowCookies,
+            bpcData = bpcData,
             csCode = csCode,
             initialCss = buildInitialCss(csCode),
             ampRedirect = ampRedirect,
@@ -415,6 +600,17 @@ internal object BypassPaywallsCompiler {
             cookiePolicy = cookiePolicy,
         )
     }
+
+    private val BPC_CUSTOM_DATA_KEYS =
+        listOf(
+            "ld_json",
+            "ld_json_next",
+            "ld_json_source",
+            "ld_json_url",
+            "ld_archive_is",
+            "ld_audio",
+            "nofix_msg",
+        )
 
     private fun findException(
         exceptions: List<*>,
@@ -489,7 +685,16 @@ internal object BypassPaywallsCompiler {
         return sb.toString()
     }
 
-    private fun compileBpcRegex(raw: Any?, domain: String?): Pattern? {
+    private data class CompiledBpcRegex(
+        val pattern: Pattern,
+        val source: String,
+        val flags: String,
+    )
+
+    private fun compileBpcRegex(raw: Any?, domain: String?): Pattern? =
+        compileBpcRegexInfo(raw, domain)?.pattern
+
+    private fun compileBpcRegexInfo(raw: Any?, domain: String?): CompiledBpcRegex? {
         var source: String
         val flags: String
         when (raw) {
@@ -513,14 +718,15 @@ internal object BypassPaywallsCompiler {
                 source = source.dropLast(1)
             }
         }
-        val javaFlags =
+        val jsFlags =
             buildString {
                 if ('i' in flags) append('i')
                 if ('m' in flags) append('m')
                 if ('s' in flags) append('s')
             }
-        if (javaFlags.isNotEmpty()) source = "(?$javaFlags)$source"
-        return runCatching { Pattern.compile(source) }.getOrNull()
+        val patternSource = if (jsFlags.isNotEmpty()) "(?$jsFlags)$source" else source
+        val pattern = runCatching { Pattern.compile(patternSource) }.getOrNull() ?: return null
+        return CompiledBpcRegex(pattern, source, jsFlags)
     }
 
     private fun isValidDomainKey(domain: String): Boolean =

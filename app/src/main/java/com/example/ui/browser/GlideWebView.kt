@@ -81,6 +81,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.example.R
 import com.example.adblock.AdBlockSnapshot
 import com.example.adblock.AdBlocker
+import com.example.adblock.BypassPaywallsScripts
 import com.example.adblock.CookieBannerScript
 import com.example.adblock.PaywallCookiePolicy
 import com.example.adblock.inferRequestType
@@ -93,6 +94,7 @@ import com.example.web.UrlUtils
 import com.example.web.WebPageScripts
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
+import java.util.UUID
 import kotlin.math.abs
 
 private class PendingRuntimePermission(
@@ -186,6 +188,8 @@ private fun Context.findActivity(): Activity? {
  */
 class GlideWebView(context: Context) : WebView(context) {
     @Volatile var topPageUrl: String? = null
+    internal val paywallBridgeNonce: String = UUID.randomUUID().toString().replace("-", "")
+    internal var defaultUserAgent: String = ""
     var onScrollDelta: ((scrollY: Int, deltaY: Int) -> Unit)? = null
     var onPullProgressChanged: ((Float) -> Unit)? = null
     var onPullRefreshTriggered: (() -> Unit)? = null
@@ -436,6 +440,7 @@ fun GlideWebViewPager(
     val latestFullscreenController = rememberUpdatedState(fullscreenController)
     val permissionContext = LocalContext.current
     val adBlocker = remember(permissionContext) { AdBlocker.getInstance(permissionContext) }
+    val paywallDocumentInterceptor = remember { PaywallDocumentInterceptor() }
     val pendingPermissionQueue = remember { mutableListOf<PendingRuntimePermission>() }
     val activeRuntimePermission = remember { mutableStateOf<PendingRuntimePermission?>(null) }
 
@@ -523,6 +528,32 @@ fun GlideWebViewPager(
         }
     }
 
+    fun paywallHeadersForUrl(url: String): Map<String, String> {
+        val snapshot = adBlocker.currentSnapshot()
+        val blocking = effectiveAdBlockSettings(snapshot, latestSitePermissions.value, url)
+        if (!blocking.paywallBypass) return emptyMap()
+        return snapshot.paywallHeadersFor(url, paywallBypass = true)
+    }
+
+    fun applyPaywallUserAgent(webView: WebView, headers: Map<String, String>) {
+        val glide = webView as? GlideWebView ?: return
+        val defaultUa = glide.defaultUserAgent
+        if (defaultUa.isEmpty()) return
+        val spoofedUa =
+            headers.entries.firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value
+        val target = if (!spoofedUa.isNullOrBlank()) spoofedUa else defaultUa
+        if (glide.settings.userAgentString != target) {
+            glide.settings.userAgentString = target
+        }
+    }
+
+    fun loadUrlWithPaywallHeaders(webView: WebView, url: String) {
+        val headers = paywallHeadersForUrl(url)
+        applyPaywallUserAgent(webView, headers)
+        val extra = headers.filterKeys { !it.equals("User-Agent", ignoreCase = true) }
+        if (extra.isEmpty()) webView.loadUrl(url) else webView.loadUrl(url, extra)
+    }
+
     fun createConfiguredWebView(context: Context, tabId: String): GlideWebView {
         return GlideWebView(context).apply {
             val ownerWebView = this
@@ -547,6 +578,11 @@ fun GlideWebViewPager(
                 mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                 cacheMode = WebSettings.LOAD_DEFAULT
             }
+            defaultUserAgent = settings.userAgentString
+            addJavascriptInterface(
+                PaywallNativeBridge(ownerWebView, ownerWebView.paywallBridgeNonce),
+                "__glidePaywallNative",
+            )
 
             onScrollDelta = { scrollY, deltaY ->
                 latestOnScrollChanged(tabId, scrollY, deltaY)
@@ -759,6 +795,24 @@ fun GlideWebViewPager(
                         val uri = request?.url ?: return true
                         val scheme = uri.scheme?.lowercase() ?: return true
                         if (scheme == "http" || scheme == "https") {
+                            val targetUrl = uri.toString()
+                            val isGet =
+                                request.method.isNullOrEmpty() ||
+                                    request.method.equals("GET", ignoreCase = true)
+                            if (request.isForMainFrame && isGet && view != null) {
+                                val targetHeaders = paywallHeadersForUrl(targetUrl)
+                                val glide = view as? GlideWebView
+                                val uaSpoofed =
+                                    glide != null &&
+                                        glide.defaultUserAgent.isNotEmpty() &&
+                                        glide.settings.userAgentString != glide.defaultUserAgent
+                                if ((targetHeaders.isNotEmpty() || uaSpoofed) &&
+                                    view.url != targetUrl
+                                ) {
+                                    loadUrlWithPaywallHeaders(view, targetUrl)
+                                    return true
+                                }
+                            }
                             return false
                         }
                         if (scheme == "mailto" || scheme == "tel") {
@@ -779,36 +833,81 @@ fun GlideWebViewPager(
                     ): WebResourceResponse? {
                         val req = request ?: return null
                         val reqUrl = req.url?.toString() ?: return null
-                        if (!req.isForMainFrame) {
-                            val snapshot = adBlocker.currentSnapshot()
-                            val pageUrl = ownerWebView.topPageUrl
+                        val snapshot = adBlocker.currentSnapshot()
+                        if (req.isForMainFrame) {
                             val blocking =
                                 effectiveAdBlockSettings(
                                     snapshot,
                                     latestSitePermissions.value,
-                                    pageUrl,
+                                    reqUrl,
                                 )
-                            if (blocking.anyActive) {
-                                val type = inferRequestType(reqUrl, req.requestHeaders)
-                                if (
-                                    snapshot.shouldBlock(
+                            if (blocking.paywallBypass) {
+                                val headers =
+                                    snapshot.paywallHeadersFor(reqUrl, paywallBypass = true)
+                                val blockInline =
+                                    snapshot.paywallShouldBlockInlineScripts(
                                         reqUrl,
-                                        pageUrl,
-                                        type,
-                                        adBlock = blocking.adBlock,
-                                        cookieAutoAccept = blocking.cookieAutoAccept,
-                                        paywallBypass = blocking.paywallBypass,
+                                        paywallBypass = true,
                                     )
-                                ) {
-                                    return blockedResourceResponse()
+                                if (headers.isNotEmpty() || blockInline) {
+                                    val stripCookies =
+                                        snapshot.paywallShouldStripCookies(
+                                            reqUrl,
+                                            paywallBypass = true,
+                                        )
+                                    paywallDocumentInterceptor
+                                        .intercept(req, headers, stripCookies, blockInline)
+                                        ?.let { return it }
                                 }
                             }
-                            // Remember HLS/DASH/progressive media requests from this tab (including
-                            // cross-origin iframes) so a long-press on a video can play the stream natively.
-                            val requestHeaders = req.requestHeaders
-                            if (MediaStreamDetector.classifyRequest(reqUrl, requestHeaders) != null) {
-                                latestOnMediaStreamDetected(tabId, reqUrl, requestHeaders)
+                            return null
+                        }
+                        val pageUrl = ownerWebView.topPageUrl
+                        val blocking =
+                            effectiveAdBlockSettings(
+                                snapshot,
+                                latestSitePermissions.value,
+                                pageUrl,
+                            )
+                        if (blocking.anyActive) {
+                            if (blocking.paywallBypass) {
+                                val headers =
+                                    snapshot.paywallHeadersFor(reqUrl, paywallBypass = true)
+                                val blockInline =
+                                    snapshot.paywallShouldBlockInlineScripts(
+                                        reqUrl,
+                                        paywallBypass = true,
+                                    )
+                                if (headers.isNotEmpty() || blockInline) {
+                                    val stripCookies =
+                                        snapshot.paywallShouldStripCookies(
+                                            reqUrl,
+                                            paywallBypass = true,
+                                        )
+                                    paywallDocumentInterceptor
+                                        .intercept(req, headers, stripCookies, blockInline)
+                                        ?.let { return it }
+                                }
                             }
+                            val type = inferRequestType(reqUrl, req.requestHeaders)
+                            if (
+                                snapshot.shouldBlock(
+                                    reqUrl,
+                                    pageUrl,
+                                    type,
+                                    adBlock = blocking.adBlock,
+                                    cookieAutoAccept = blocking.cookieAutoAccept,
+                                    paywallBypass = blocking.paywallBypass,
+                                )
+                            ) {
+                                return blockedResourceResponse()
+                            }
+                        }
+                        // Remember HLS/DASH/progressive media requests from this tab (including
+                        // cross-origin iframes) so a long-press on a video can play the stream natively.
+                        val requestHeaders = req.requestHeaders
+                        if (MediaStreamDetector.classifyRequest(reqUrl, requestHeaders) != null) {
+                            latestOnMediaStreamDetected(tabId, reqUrl, requestHeaders)
                         }
                         return null
                     }
@@ -816,6 +915,9 @@ fun GlideWebViewPager(
                     override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                         if (url.isNullOrBlank()) return
                         ownerWebView.topPageUrl = url
+                        if (url.startsWith("http", ignoreCase = true)) {
+                            applyPaywallUserAgent(ownerWebView, paywallHeadersForUrl(url))
+                        }
                         latestOnPageStarted(
                             tabId,
                             url,
@@ -917,7 +1019,7 @@ fun GlideWebViewPager(
                     val wv = webViewPool[next.tabId]
                     if (wv != null && lastRequestedUrls[next.tabId] != next.url && wv.url != next.url) {
                         lastRequestedUrls[next.tabId] = next.url
-                        wv.loadUrl(next.url)
+                        loadUrlWithPaywallHeaders(wv, next.url)
                     }
                 }
                 onConsumeCommand(next)
@@ -1035,7 +1137,7 @@ fun GlideWebViewPager(
                                 createConfiguredWebView(container.context, tab.id).also { created ->
                                     if (UrlUtils.isSafeHttpUrl(tab.url)) {
                                         lastRequestedUrls[tab.id] = tab.url
-                                        created.loadUrl(tab.url)
+                                        loadUrlWithPaywallHeaders(created, tab.url)
                                     }
                                 }
                             }
@@ -1063,7 +1165,7 @@ fun GlideWebViewPager(
                                 webView.progress == 0
                         ) {
                             lastRequestedUrls[tab.id] = tab.url
-                            webView.loadUrl(tab.url)
+                            loadUrlWithPaywallHeaders(webView, tab.url)
                         }
                     },
                     onRelease = { container ->
@@ -1309,9 +1411,16 @@ private fun applyAdBlockToPage(
         view.evaluateJavascript(js, null)
     }
     if (blocking.paywallBypass) {
-        snapshot.paywallScriptFor(url, paywallBypass = true)?.let { script ->
-            view.evaluateJavascript(script, null)
-        }
+        snapshot
+            .paywallScriptFor(
+                url,
+                runtimeForLocale = { locale ->
+                    BypassPaywallsScripts.runtime(view.context, locale)
+                },
+                bridgeNonce = (view as? GlideWebView)?.paywallBridgeNonce,
+                paywallBypass = true,
+            )
+            ?.let { script -> view.evaluateJavascript(script, null) }
         snapshot.paywallCookiePolicyFor(url, paywallBypass = true)?.let { policy ->
             schedulePaywallCookieCleanup(url, policy)
         }

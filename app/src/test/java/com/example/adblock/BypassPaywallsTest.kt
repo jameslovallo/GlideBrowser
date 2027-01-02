@@ -232,4 +232,76 @@ class BypassPaywallsTest {
         assertTrue(engine.cosmeticCss("https://encoded.example/").contains("data-x='a,b'"))
         assertNotNull(engine.pageScript("https://encoded.example/"))
     }
+
+    @Test
+    fun compilesHeaderSpoofingInlineBlockAndBpcPayload() {
+        val sites =
+            """
+            var defaultSites = {
+              "Google News": {
+                domain: "googlenews.example",
+                useragent: "googlebot",
+                headers_filter: /\/story\//,
+                block_js_inline: /\/story\//,
+              },
+              "Custom Headers": {
+                domain: "customheaders.example",
+                allow_cookies: 1,
+                referer_custom: "https://www.drudgereport.com/",
+                headers_custom: {ismobileapp: "true", platform: "app"},
+                headers_filter: /\/api\//,
+                cs_param: {article_sel: "div.body", count: 2},
+                ld_json: "div.pay|div.article",
+              },
+              "Random IP": {
+                domain: "randomip.example",
+                random_ip: "eu",
+              },
+              "Strip Cookies": {
+                domain: "strip.example",
+                block_js_inline: /^https?:\/\/strip\.example\//,
+              },
+            };
+            """.trimIndent()
+        val engine = BypassPaywallsCompiler.compile(sites, "{}", null)
+
+        val google = engine.headersForRequest("https://www.googlenews.example/story/1")
+        assertTrue(google["User-Agent"]!!.contains("Googlebot"))
+        assertEquals("https://www.google.com/", google["Referer"])
+        assertEquals("66.249.66.1", google["X-Forwarded-For"])
+        assertTrue(engine.headersForRequest("https://www.googlenews.example/other").isEmpty())
+        assertTrue(engine.shouldBlockInlineScripts("https://www.googlenews.example/story/1"))
+        assertFalse(engine.shouldBlockInlineScripts("https://www.googlenews.example/other"))
+
+        val custom = engine.headersForRequest("https://customheaders.example/api/data")
+        assertEquals("https://www.drudgereport.com/", custom["Referer"])
+        assertEquals("true", custom["ismobileapp"])
+        assertEquals("app", custom["platform"])
+        assertTrue(engine.headersForRequest("https://customheaders.example/page").isEmpty())
+
+        val random = engine.headersForRequest("https://randomip.example/a")
+        assertTrue(random["X-Forwarded-For"]!!.startsWith("185."))
+        assertTrue(engine.shouldStripRequestCookies("https://strip.example/article"))
+        assertFalse(engine.shouldStripRequestCookies("https://customheaders.example/"))
+        assertTrue(engine.shouldBlockInlineScripts("https://strip.example/article"))
+
+        val script =
+            engine.pageScript(
+                "https://customheaders.example/api/data",
+                runtimeForLocale = { locale -> "/*RUNTIME:" + locale + "*/" },
+                bridgeNonce = "nonce123",
+            )
+        assertNotNull(script)
+        assertTrue(script!!.contains("/*RUNTIME:en*/"))
+        assertTrue(script.contains("\"bridgeNonce\":\"nonce123\""))
+        assertTrue(script.contains("\"cs_param\""))
+        assertTrue(script.contains("article_sel"))
+        assertTrue(script.contains("\"ld_json\""))
+        assertTrue(script.contains("https://www.drudgereport.com/"))
+        assertTrue(script.contains("ismobileapp"))
+        assertEquals("fr", BypassPaywallsScripts.localeFor("https://www.lefigaro.fr/politique/article"))
+        assertEquals("de", BypassPaywallsScripts.localeFor("https://www.handelsblatt.com/"))
+        assertEquals("es.pt", BypassPaywallsScripts.localeFor("https://elpais.com/"))
+        assertEquals("en", BypassPaywallsScripts.localeFor("https://www.nytimes.com/"))
+    }
 }
