@@ -36,6 +36,7 @@ import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Cookie
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Videocam
@@ -86,6 +87,7 @@ internal fun SiteSettingsPage(
     onBackToTabActions: () -> Unit,
     onBlockAdsChanged: (Boolean) -> Unit,
     onCookieAutoAcceptChanged: (Boolean) -> Unit,
+    onPaywallBypassChanged: (Boolean) -> Unit,
     onPermissionChanged: (SitePermission, Boolean) -> Unit,
     onClearSiteData: () -> Unit,
 ) {
@@ -127,8 +129,10 @@ internal fun SiteSettingsPage(
                 SiteAdBlockingCard(
                     blockAds = permissions.blockAds ?: adBlock.adBlockEnabled,
                     cookieAutoAccept = permissions.cookieAutoAccept ?: adBlock.cookieAutoAccept,
+                    paywallBypass = permissions.paywallBypass ?: adBlock.paywallBypassEnabled,
                     onBlockAdsChange = onBlockAdsChanged,
                     onCookieAutoAcceptChange = onCookieAutoAcceptChanged,
+                    onPaywallBypassChange = onPaywallBypassChanged,
                 )
 
                 SiteSettingsSectionTitle(stringResource(R.string.site_settings_section_storage))
@@ -218,8 +222,10 @@ private fun SiteSettingsSectionTitle(title: String) {
 private fun SiteAdBlockingCard(
     blockAds: Boolean,
     cookieAutoAccept: Boolean,
+    paywallBypass: Boolean,
     onBlockAdsChange: (Boolean) -> Unit,
     onCookieAutoAcceptChange: (Boolean) -> Unit,
+    onPaywallBypassChange: (Boolean) -> Unit,
 ) {
     Surface(
         shape = RoundedCornerShape(20.dp),
@@ -246,6 +252,18 @@ private fun SiteAdBlockingCard(
                 checked = cookieAutoAccept,
                 onCheckedChange = onCookieAutoAcceptChange,
                 testTag = "site_setting_cookie_auto_accept",
+            )
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+            )
+            SiteAdBlockToggleRow(
+                icon = Icons.Outlined.LockOpen,
+                title = stringResource(R.string.settings_bypass_paywalls),
+                description = stringResource(R.string.settings_bypass_paywalls_desc),
+                checked = paywallBypass,
+                onCheckedChange = onPaywallBypassChange,
+                testTag = "site_setting_paywall_bypass",
             )
         }
     }

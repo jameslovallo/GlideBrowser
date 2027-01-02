@@ -39,8 +39,16 @@ class AdBlocker private constructor(context: Context) {
 
     @Volatile private var adEngine: FilterEngine = FilterEngine.EMPTY
     @Volatile private var cookieEngine: FilterEngine = FilterEngine.EMPTY
+    @Volatile private var paywallEngine: BypassPaywallsEngine = BypassPaywallsEngine.EMPTY
     @Volatile private var snapshot =
-        AdBlockSnapshot(false, false, FilterEngine.EMPTY, FilterEngine.EMPTY)
+        AdBlockSnapshot(
+            false,
+            false,
+            false,
+            FilterEngine.EMPTY,
+            FilterEngine.EMPTY,
+            BypassPaywallsEngine.EMPTY,
+        )
     @Volatile private var lastAttemptAt = 0L
 
     fun currentSnapshot(): AdBlockSnapshot = snapshot
@@ -79,6 +87,13 @@ class AdBlocker private constructor(context: Context) {
         if (_state.value.cookieAutoAccept == enabled) return
         prefs.edit().putBoolean(KEY_COOKIE_AUTO_ACCEPT, enabled).apply()
         _state.update { it.copy(cookieAutoAccept = enabled) }
+        updateSnapshot()
+    }
+
+    fun setPaywallBypass(enabled: Boolean) {
+        if (_state.value.paywallBypassEnabled == enabled) return
+        prefs.edit().putBoolean(KEY_PAYWALL_BYPASS, enabled).apply()
+        _state.update { it.copy(paywallBypassEnabled = enabled) }
         updateSnapshot()
     }
 
@@ -142,7 +157,7 @@ class AdBlocker private constructor(context: Context) {
     private suspend fun maybeUpdateOnLaunch() {
         val current = _state.value
         if (!current.autoUpdateEnabled) return
-        val hasLists = listsDir().listFiles()?.any { it.isFile && it.name.endsWith(".txt") } == true
+        val hasLists = hasRuleFiles()
         val intervalMillis = current.updateIntervalHours * 3_600_000L
         val stale =
             current.lastUpdatedMillis == 0L ||
@@ -152,13 +167,26 @@ class AdBlocker private constructor(context: Context) {
         }
     }
 
+    private fun hasRuleFiles(): Boolean {
+        val hasFilterLists =
+            listsDir().listFiles()?.any { it.isFile && it.name.endsWith(".txt") } == true
+        val paywallDir = BypassPaywallsUpdater.rulesDir(appContext)
+        val hasPaywallRules =
+            listOf(
+                    BypassPaywallsUpdater.SITES_FILE,
+                    BypassPaywallsUpdater.UPDATES_FILE,
+                    BypassPaywallsUpdater.FILTER_FILE,
+                )
+                .all { File(paywallDir, it).isFile }
+        return hasFilterLists && hasPaywallRules
+    }
+
     private suspend fun performUpdate(manual: Boolean): Boolean {
         return updateMutex.withLock {
             val now = System.currentTimeMillis()
             if (!manual) {
                 val current = _state.value
-                val hasLists =
-                    listsDir().listFiles()?.any { it.isFile && it.name.endsWith(".txt") } == true
+                val hasLists = hasRuleFiles()
                 val intervalMillis = current.updateIntervalHours * 3_600_000L
                 val fresh =
                     hasLists &&
@@ -172,11 +200,13 @@ class AdBlocker private constructor(context: Context) {
             var updatedAny = false
             try {
                 val outcome = FilterUpdater(appContext).updateAll()
-                updatedAny = outcome.updated > 0
+                val paywallOutcome = BypassPaywallsUpdater(appContext).updateAll()
+                updatedAny = outcome.updated + paywallOutcome.updated > 0
                 if (updatedAny) {
                     loadEnginesFromDisk()
                 }
-                val hadErrors = outcome.failed.isNotEmpty()
+                val hadErrors =
+                    outcome.failed.isNotEmpty() || paywallOutcome.failed.isNotEmpty()
                 val newLastUpdated =
                     if (updatedAny) System.currentTimeMillis()
                     else _state.value.lastUpdatedMillis
@@ -206,24 +236,51 @@ class AdBlocker private constructor(context: Context) {
     private suspend fun loadEnginesFromDisk() {
         engineMutex.withLock {
             val enabledIds = _state.value.enabledFilterListIds
-            val (ad, cookie) =
+            val (ad, cookie, paywall) =
                 withContext(Dispatchers.Default) {
                     val adEngineCompiled =
                         FilterEngine.compile(readGroup(FilterGroup.AD, enabledIds))
                     val cookieEngineCompiled =
                         FilterEngine.compile(readGroup(FilterGroup.COOKIE, enabledIds))
-                    adEngineCompiled to cookieEngineCompiled
+                    val paywallDir = BypassPaywallsUpdater.rulesDir(appContext)
+                    val paywallCompiled =
+                        BypassPaywallsCompiler.compile(
+                            sitesJs =
+                                readOptionalText(
+                                    File(paywallDir, BypassPaywallsUpdater.SITES_FILE)
+                                ),
+                            sitesUpdatedJson =
+                                readOptionalText(
+                                    File(paywallDir, BypassPaywallsUpdater.UPDATES_FILE)
+                                ),
+                            filterText =
+                                readOptionalText(
+                                    File(paywallDir, BypassPaywallsUpdater.FILTER_FILE)
+                                ),
+                        )
+                    Triple(adEngineCompiled, cookieEngineCompiled, paywallCompiled)
                 }
             adEngine = ad
             cookieEngine = cookie
+            paywallEngine = paywall
             updateSnapshot()
             _state.update {
                 it.copy(
                     networkRuleCount = ad.networkRuleCount + cookie.networkRuleCount,
                     cosmeticRuleCount = ad.cosmeticRuleCount + cookie.cosmeticRuleCount,
+                    paywallRuleCount = paywall.ruleCount,
                     isRulesReady = true,
                 )
             }
+        }
+    }
+
+    private fun readOptionalText(file: File): String? {
+        if (!file.isFile) return null
+        return try {
+            file.readText(Charsets.UTF_8)
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -252,8 +309,10 @@ class AdBlocker private constructor(context: Context) {
             AdBlockSnapshot(
                 adBlockEnabled = current.adBlockEnabled,
                 cookieAutoAcceptEnabled = current.cookieAutoAccept,
+                paywallBypassEnabled = current.paywallBypassEnabled,
                 adEngine = adEngine,
                 cookieEngine = cookieEngine,
+                paywallEngine = paywallEngine,
             )
     }
 
@@ -262,6 +321,7 @@ class AdBlocker private constructor(context: Context) {
         return AdBlockUiState(
             adBlockEnabled = prefs.getBoolean(KEY_ADBLOCK_ENABLED, true),
             cookieAutoAccept = prefs.getBoolean(KEY_COOKIE_AUTO_ACCEPT, true),
+            paywallBypassEnabled = prefs.getBoolean(KEY_PAYWALL_BYPASS, false),
             autoUpdateEnabled = prefs.getBoolean(KEY_AUTO_UPDATE, true),
             updateIntervalHours =
                 if (storedInterval in UPDATE_INTERVAL_OPTIONS) storedInterval else 24,
@@ -279,6 +339,7 @@ class AdBlocker private constructor(context: Context) {
         private const val PREFS_NAME = "glide_adblock"
         private const val KEY_ADBLOCK_ENABLED = "adblock_enabled"
         private const val KEY_COOKIE_AUTO_ACCEPT = "cookie_auto_accept"
+        private const val KEY_PAYWALL_BYPASS = "paywall_bypass_enabled"
         private const val KEY_AUTO_UPDATE = "auto_update"
         private const val KEY_UPDATE_INTERVAL_HOURS = "update_interval_hours"
         private const val KEY_LAST_UPDATED = "last_updated_millis"

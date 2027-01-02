@@ -73,6 +73,8 @@ data class SitePermissions(
     val blockAds: Boolean? = null,
     /** Per-site cookie banner override; null follows the global setting. */
     val cookieAutoAccept: Boolean? = null,
+    /** Per-site paywall bypass override; null follows the global setting. */
+    val paywallBypass: Boolean? = null,
 ) {
     fun isAllowed(permission: SitePermission): Boolean =
         when (permission) {
@@ -98,13 +100,14 @@ data class SitePermissions(
                 .joinToString(",") { if (it) "1" else "0" }
         val blockAdsValue = blockAds?.let { if (it) "1" else "0" } ?: ""
         val cookieValue = cookieAutoAccept?.let { if (it) "1" else "0" } ?: ""
-        return "$permissions,$blockAdsValue,$cookieValue"
+        val paywallValue = paywallBypass?.let { if (it) "1" else "0" } ?: ""
+        return "$permissions,$blockAdsValue,$cookieValue,$paywallValue"
     }
 
     companion object {
         internal fun decode(raw: String): SitePermissions? {
             val parts = raw.split(",")
-            if (parts.size != 5 && parts.size != 7) return null
+            if (parts.size != 5 && parts.size != 7 && parts.size != 8) return null
             val bits = parts.subList(0, 5)
             if (bits.any { it != "0" && it != "1" }) return null
             val blockAds =
@@ -123,6 +126,14 @@ data class SitePermissions(
                     "0" -> false
                     else -> return null
                 }
+            val paywallBypass =
+                when (parts.getOrNull(7)) {
+                    null,
+                    "" -> null
+                    "1" -> true
+                    "0" -> false
+                    else -> return null
+                }
             return SitePermissions(
                 notifications = parts[0] == "1",
                 location = parts[1] == "1",
@@ -131,6 +142,7 @@ data class SitePermissions(
                 clipboard = parts[4] == "1",
                 blockAds = blockAds,
                 cookieAutoAccept = cookieAutoAccept,
+                paywallBypass = paywallBypass,
             )
         }
     }

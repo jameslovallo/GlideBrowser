@@ -77,12 +77,14 @@
     <string name="settings_block_ads_desc">Blocks ad and tracker requests with uBlock Origin filter lists.</string>
     <string name="settings_cookie_auto_accept">Accept cookie banners</string>
     <string name="settings_cookie_auto_accept_desc">Finds cookie and consent banners and accepts them for you.</string>
+    <string name="settings_bypass_paywalls">Bypass paywalls</string>
+    <string name="settings_bypass_paywalls_desc">Uses Bypass Paywalls Clean rules to block paywall scripts and remove article locks. Updates with the filter lists.</string>
     <string name="settings_section_filter_lists">Filter lists</string>
     <string name="settings_last_updated">Last updated</string>
     <string name="settings_last_updated_never">Never</string>
     <string name="settings_update_now">Update now</string>
     <string name="settings_updating">Updating…</string>
-    <string name="settings_update_failed">Some lists could not update. Glide keeps using the last working rules.</string>
+    <string name="settings_update_failed">Some rules could not update. Glide keeps using the last working rules.</string>
     <string name="settings_auto_update">Automatic updates</string>
     <string name="settings_update_schedule">Update schedule</string>
     <string name="settings_interval_6h">Every 6 hours</string>

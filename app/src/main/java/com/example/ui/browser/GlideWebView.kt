@@ -82,6 +82,7 @@ import com.example.R
 import com.example.adblock.AdBlockSnapshot
 import com.example.adblock.AdBlocker
 import com.example.adblock.CookieBannerScript
+import com.example.adblock.PaywallCookiePolicy
 import com.example.adblock.inferRequestType
 import com.example.data.RuntimePermissionTracker
 import com.example.data.SitePermissions
@@ -781,21 +782,22 @@ fun GlideWebViewPager(
                         if (!req.isForMainFrame) {
                             val snapshot = adBlocker.currentSnapshot()
                             val pageUrl = ownerWebView.topPageUrl
-                            val (adBlock, cookieAutoAccept) =
+                            val blocking =
                                 effectiveAdBlockSettings(
                                     snapshot,
                                     latestSitePermissions.value,
                                     pageUrl,
                                 )
-                            if (adBlock || cookieAutoAccept) {
+                            if (blocking.anyActive) {
                                 val type = inferRequestType(reqUrl, req.requestHeaders)
                                 if (
                                     snapshot.shouldBlock(
                                         reqUrl,
                                         pageUrl,
                                         type,
-                                        adBlock = adBlock,
-                                        cookieAutoAccept = cookieAutoAccept,
+                                        adBlock = blocking.adBlock,
+                                        cookieAutoAccept = blocking.cookieAutoAccept,
+                                        paywallBypass = blocking.paywallBypass,
                                     )
                                 ) {
                                     return blockedResourceResponse()
@@ -1255,20 +1257,31 @@ private fun sanitizeDownloadFileName(raw: String): String {
 private fun blockedResourceResponse(): WebResourceResponse =
     WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
 
-/** Resolves global ad blocking settings with any per-site overrides for the page origin. */
+private data class EffectiveBlocking(
+    val adBlock: Boolean,
+    val cookieAutoAccept: Boolean,
+    val paywallBypass: Boolean,
+) {
+    val anyActive: Boolean
+        get() = adBlock || cookieAutoAccept || paywallBypass
+}
+
+/** Resolves global blocking settings with any per-site overrides for the page origin. */
 private fun effectiveAdBlockSettings(
     snapshot: AdBlockSnapshot,
     sitePermissions: Map<String, SitePermissions>,
     pageUrl: String?,
-): Pair<Boolean, Boolean> {
+): EffectiveBlocking {
     val origin = UrlUtils.extractOrigin(pageUrl)
     val site = origin?.let { sitePermissions[it] }
-    val adBlock = site?.blockAds ?: snapshot.adBlockEnabled
-    val cookieAutoAccept = site?.cookieAutoAccept ?: snapshot.cookieAutoAcceptEnabled
-    return adBlock to cookieAutoAccept
+    return EffectiveBlocking(
+        adBlock = site?.blockAds ?: snapshot.adBlockEnabled,
+        cookieAutoAccept = site?.cookieAutoAccept ?: snapshot.cookieAutoAcceptEnabled,
+        paywallBypass = site?.paywallBypass ?: snapshot.paywallBypassEnabled,
+    )
 }
 
-/** Injects element-hiding CSS and, when enabled, the cookie banner auto-accept script. */
+/** Injects element-hiding CSS, paywall rules, and the cookie banner auto-accept script. */
 private fun applyAdBlockToPage(
     view: WebView,
     url: String,
@@ -1276,10 +1289,15 @@ private fun applyAdBlockToPage(
     sitePermissions: Map<String, SitePermissions>,
 ) {
     val snapshot = adBlocker.currentSnapshot()
-    val (adBlock, cookieAutoAccept) =
-        effectiveAdBlockSettings(snapshot, sitePermissions, url)
-    if (!adBlock && !cookieAutoAccept) return
-    val css = snapshot.cosmeticCss(url, adBlock = adBlock, cookieAutoAccept = cookieAutoAccept)
+    val blocking = effectiveAdBlockSettings(snapshot, sitePermissions, url)
+    if (!blocking.anyActive) return
+    val css =
+        snapshot.cosmeticCss(
+            url,
+            adBlock = blocking.adBlock,
+            cookieAutoAccept = blocking.cookieAutoAccept,
+            paywallBypass = blocking.paywallBypass,
+        )
     if (css.isNotEmpty()) {
         val js =
             "(function(){try{var id='glide-adblock-style';var s=document.getElementById(id);" +
@@ -1290,15 +1308,60 @@ private fun applyAdBlockToPage(
                 ";}catch(e){}})();"
         view.evaluateJavascript(js, null)
     }
+    if (blocking.paywallBypass) {
+        snapshot.paywallScriptFor(url, paywallBypass = true)?.let { script ->
+            view.evaluateJavascript(script, null)
+        }
+        snapshot.paywallCookiePolicyFor(url, paywallBypass = true)?.let { policy ->
+            schedulePaywallCookieCleanup(url, policy)
+        }
+    }
     if (
         snapshot.shouldAutoAcceptCookies(
             url,
-            adBlock = adBlock,
-            cookieAutoAccept = cookieAutoAccept,
+            adBlock = blocking.adBlock,
+            cookieAutoAccept = blocking.cookieAutoAccept,
         )
     ) {
         view.evaluateJavascript(CookieBannerScript.AUTO_ACCEPT_JS, null)
     }
+}
+
+/** BPC removes metered cookies after page load; repeat briefly because pages can set new ones. */
+private fun schedulePaywallCookieCleanup(url: String, policy: PaywallCookiePolicy) {
+    val origin = UrlUtils.extractOrigin(url) ?: return
+    val handler = Handler(Looper.getMainLooper())
+    for (pass in 0 until 5) {
+        handler.postDelayed({ clearPaywallCookiesForOrigin(origin, policy) }, pass * 200L)
+    }
+}
+
+private fun clearPaywallCookiesForOrigin(origin: String, policy: PaywallCookiePolicy) {
+    val cookieManager = CookieManager.getInstance()
+    val visibleNames =
+        cookieManager
+            .getCookie(origin)
+            .orEmpty()
+            .split(';')
+            .mapNotNull { part ->
+                part.substringBefore('=').trim().takeIf { it.isNotEmpty() }
+            }
+            .distinct()
+    val names =
+        (visibleNames + policy.explicitDropNames()).distinct().filter { policy.removes(it) }
+    if (names.isEmpty()) return
+    val host = Uri.parse(origin).host.orEmpty()
+    if (host.isBlank()) return
+    val parentHost = host.removePrefix("www.")
+    val domains = listOf(host, ".$host", parentHost, ".$parentHost").distinct()
+    for (name in names) {
+        val expired = "$name=; Max-Age=0; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/"
+        runCatching { cookieManager.setCookie(origin, expired) }
+        for (domain in domains) {
+            runCatching { cookieManager.setCookie(origin, "$expired; domain=$domain") }
+        }
+    }
+    cookieManager.flush()
 }
 
 /**

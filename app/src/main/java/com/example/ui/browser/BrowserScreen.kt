@@ -524,6 +524,7 @@ fun BrowserScreen(
                         onBack = viewModel::dismissSheet,
                         onAdBlockEnabledChange = viewModel::setAdBlockEnabled,
                         onCookieAutoAcceptChange = viewModel::setCookieAutoAccept,
+                        onPaywallBypassChange = viewModel::setPaywallBypass,
                         onAutoUpdateChange = viewModel::setAdAutoUpdate,
                         onUpdateIntervalChange = viewModel::setAdUpdateIntervalHours,
                         onUpdateNow = viewModel::updateAdFiltersNow,
@@ -573,6 +574,9 @@ fun BrowserScreen(
                             },
                             onCookieAutoAcceptChanged = { enabled ->
                                 viewModel.setSiteCookieAutoAccept(origin, enabled)
+                            },
+                            onPaywallBypassChanged = { enabled ->
+                                viewModel.setSitePaywallBypass(origin, enabled)
                             },
                             onPermissionChanged = { permission, allowed ->
                                 viewModel.setSitePermission(origin, permission, allowed)

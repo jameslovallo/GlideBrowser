@@ -48,6 +48,7 @@ import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Update
@@ -98,6 +99,7 @@ internal fun SettingsPage(
     onBack: () -> Unit,
     onAdBlockEnabledChange: (Boolean) -> Unit,
     onCookieAutoAcceptChange: (Boolean) -> Unit,
+    onPaywallBypassChange: (Boolean) -> Unit,
     onAutoUpdateChange: (Boolean) -> Unit,
     onUpdateIntervalChange: (Int) -> Unit,
     onUpdateNow: () -> Unit,
@@ -220,6 +222,7 @@ internal fun SettingsPage(
                             cacheSizeBytes = cacheSizeBytes,
                             onAdBlockEnabledChange = onAdBlockEnabledChange,
                             onCookieAutoAcceptChange = onCookieAutoAcceptChange,
+                            onPaywallBypassChange = onPaywallBypassChange,
                             onClearCache = onClearCache,
                             onClearHistory = onClearHistory,
                         )
@@ -245,6 +248,7 @@ private fun PrivacyCard(
     cacheSizeBytes: Long,
     onAdBlockEnabledChange: (Boolean) -> Unit,
     onCookieAutoAcceptChange: (Boolean) -> Unit,
+    onPaywallBypassChange: (Boolean) -> Unit,
     onClearCache: () -> Unit,
     onClearHistory: () -> Unit,
 ) {
@@ -271,6 +275,15 @@ private fun PrivacyCard(
             checked = state.cookieAutoAccept,
             onCheckedChange = onCookieAutoAcceptChange,
             testTag = "settings_cookie_toggle",
+        )
+        SettingsDivider()
+        SettingsToggleRow(
+            icon = Icons.Outlined.LockOpen,
+            title = stringResource(R.string.settings_bypass_paywalls),
+            description = stringResource(R.string.settings_bypass_paywalls_desc),
+            checked = state.paywallBypassEnabled,
+            onCheckedChange = onPaywallBypassChange,
+            testTag = "settings_paywall_toggle",
         )
         SettingsDivider()
         SettingsActionRow(

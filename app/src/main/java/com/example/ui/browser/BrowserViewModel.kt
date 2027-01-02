@@ -370,6 +370,10 @@ class BrowserViewModel(
         updateSitePermissions(origin) { it.copy(cookieAutoAccept = enabled) }
     }
 
+    fun setSitePaywallBypass(origin: String?, enabled: Boolean) {
+        updateSitePermissions(origin) { it.copy(paywallBypass = enabled) }
+    }
+
     private fun updateSitePermissions(
         origin: String?,
         transform: (SitePermissions) -> SitePermissions,
@@ -418,6 +422,10 @@ class BrowserViewModel(
 
     fun setCookieAutoAccept(enabled: Boolean) {
         adBlocker.setCookieAutoAccept(enabled)
+    }
+
+    fun setPaywallBypass(enabled: Boolean) {
+        adBlocker.setPaywallBypass(enabled)
     }
 
     fun setAdAutoUpdate(enabled: Boolean) {

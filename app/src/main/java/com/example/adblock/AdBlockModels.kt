@@ -8,6 +8,7 @@ val UPDATE_INTERVAL_OPTIONS = listOf(6, 12, 24, 168)
 data class AdBlockUiState(
     val adBlockEnabled: Boolean = true,
     val cookieAutoAccept: Boolean = true,
+    val paywallBypassEnabled: Boolean = false,
     val autoUpdateEnabled: Boolean = true,
     val updateIntervalHours: Int = 24,
     val isUpdating: Boolean = false,
@@ -15,6 +16,7 @@ data class AdBlockUiState(
     val lastUpdateHadErrors: Boolean = false,
     val networkRuleCount: Int = 0,
     val cosmeticRuleCount: Int = 0,
+    val paywallRuleCount: Int = 0,
     val isRulesReady: Boolean = false,
     val enabledFilterListIds: Set<String> = DEFAULT_FILTER_SOURCES.map { it.id }.toSet(),
 )
@@ -23,13 +25,15 @@ data class AdBlockUiState(
 class AdBlockSnapshot internal constructor(
     val adBlockEnabled: Boolean,
     val cookieAutoAcceptEnabled: Boolean,
+    val paywallBypassEnabled: Boolean,
     private val adEngine: FilterEngine,
     private val cookieEngine: FilterEngine,
+    private val paywallEngine: BypassPaywallsEngine,
 ) {
     private val cssCache = ConcurrentHashMap<String, String>()
 
     val isActive: Boolean
-        get() = adBlockEnabled || cookieAutoAcceptEnabled
+        get() = adBlockEnabled || cookieAutoAcceptEnabled || paywallBypassEnabled
 
     fun shouldBlock(
         url: String,
@@ -37,10 +41,14 @@ class AdBlockSnapshot internal constructor(
         type: RequestType,
         adBlock: Boolean = adBlockEnabled,
         cookieAutoAccept: Boolean = cookieAutoAcceptEnabled,
+        paywallBypass: Boolean = paywallBypassEnabled,
     ): Boolean {
-        if ((!adBlock && !cookieAutoAccept) || type == RequestType.DOCUMENT) return false
+        if ((!adBlock && !cookieAutoAccept && !paywallBypass) || type == RequestType.DOCUMENT) {
+            return false
+        }
         if (adBlock && adEngine.shouldBlock(url, pageUrl, type)) return true
         if (cookieAutoAccept && cookieEngine.shouldBlock(url, pageUrl, type)) return true
+        if (paywallBypass && paywallEngine.shouldBlock(url, pageUrl, type)) return true
         return false
     }
 
@@ -48,19 +56,40 @@ class AdBlockSnapshot internal constructor(
         pageUrl: String?,
         adBlock: Boolean = adBlockEnabled,
         cookieAutoAccept: Boolean = cookieAutoAcceptEnabled,
+        paywallBypass: Boolean = paywallBypassEnabled,
     ): String {
-        if (pageUrl.isNullOrBlank() || (!adBlock && !cookieAutoAccept)) return ""
+        if (pageUrl.isNullOrBlank() || (!adBlock && !cookieAutoAccept && !paywallBypass)) {
+            return ""
+        }
         val key = pageUrl.substringBefore('#')
         val cacheKey =
-            "${if (adBlock) '1' else '0'}${if (cookieAutoAccept) '1' else '0'}|$key"
+            "${if (adBlock) '1' else '0'}${if (cookieAutoAccept) '1' else '0'}" +
+                "${if (paywallBypass) '1' else '0'}|$key"
         cssCache[cacheKey]?.let { return it }
         val sb = StringBuilder()
         if (adBlock) sb.append(adEngine.cosmeticCss(pageUrl))
         if (cookieAutoAccept) sb.append(cookieEngine.cosmeticCss(pageUrl))
+        if (paywallBypass) sb.append(paywallEngine.cosmeticCss(pageUrl))
         val css = sb.toString()
         if (cssCache.size > 96) cssCache.clear()
         cssCache[cacheKey] = css
         return css
+    }
+
+    internal fun paywallScriptFor(
+        pageUrl: String?,
+        paywallBypass: Boolean = paywallBypassEnabled,
+    ): String? {
+        if (!paywallBypass || pageUrl.isNullOrBlank()) return null
+        return paywallEngine.pageScript(pageUrl)
+    }
+
+    internal fun paywallCookiePolicyFor(
+        pageUrl: String?,
+        paywallBypass: Boolean = paywallBypassEnabled,
+    ): PaywallCookiePolicy? {
+        if (!paywallBypass || pageUrl.isNullOrBlank()) return null
+        return paywallEngine.cookiePolicy(pageUrl)
     }
 
     fun shouldAutoAcceptCookies(
